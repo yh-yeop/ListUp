@@ -35,3 +35,27 @@ export function serverUrlCandidates(raw: string): string[] {
   // 이름 있는 주소(터널·Tailscale·도메인)는 https 가 먼저다. 포트를 직접 연 서버일 수도 있어 4000 도 본다.
   return [`https://${host}${path}`, `http://${host}:${DEFAULT_SERVER_PORT}${path}`, `http://${host}${path}`];
 }
+
+/**
+ * 한꺼번에 시작한 확인들 가운데 **앞에서부터 처음 닿은 것**을, 정해지는 즉시 돌려준다. 모두 안 닿으면 null.
+ *
+ * 전부 끝나기를 기다리면(Promise.all) 가장 느린 후보만큼 걸린다 — 이름 있는 주소는 https 가 바로 답해도
+ * 닫힌 4000 포트 후보가 시간 초과(5초)를 다 채웠다. 순서(앞 후보 우선)는 그대로다: 앞 후보가 아직 확인
+ * 중이면 뒤 후보가 먼저 닿아도 앞 후보를 기다린다. 실패(reject)한 확인은 닿지 않은 것으로 본다.
+ */
+export async function firstReachable<T>(
+  pending: readonly Promise<T>[],
+  isHit: (value: T) => boolean,
+): Promise<{ index: number; value: T } | null> {
+  // 먼저 돌려준 뒤 남은 확인이 실패해도 처리되지 않은 거부로 남지 않게 한다.
+  for (const check of pending) check.catch(() => {});
+  for (const [index, check] of pending.entries()) {
+    try {
+      const value = await check;
+      if (isHit(value)) return { index, value };
+    } catch {
+      // 닿지 않은 것으로 보고 다음 후보로.
+    }
+  }
+  return null;
+}

@@ -280,6 +280,50 @@ export default async function run(t, env) {
       Object.keys(entries).sort().join() === '사진/b.txt,사진/여름/a.txt' && entries['사진/여름/a.txt'].toString() === 'A',
       'zip 안에 폴더 구조와 내용 그대로',
     );
+
+    // 올리는 중에 서버가 토큰을 거절하면(401 — 다른 기기에서 비밀번호 변경·모두 로그아웃) 전송을 그만두고 알린다.
+    // 예전에는 전송이 그만두지 않아, 먼저 다 올린 파일을 토큰 없이 커밋하려 했다. 첫 파일은 그대로 올라가게 두고
+    // 둘째 파일의 조각에 401 을 준다 — 실제 토큰은 서버에서 살아 있어 뒤의 확인(history·클라이언트 모드)은 그대로 된다.
+    // 이 화면(ctx)은 로그인이 풀리므로 이 사례는 ctx 를 쓰는 사례들 맨 뒤에 둔다.
+    fs.writeFileSync(path.join(work, 'keep-first.txt'), '먼저 올라간 파일');
+    fs.writeFileSync(path.join(work, 'cut-second.txt'), '401 로 끊길 파일');
+    const beforeDrop = (await history()).length;
+    let dropPuts = 0;
+    let rejected = 0;
+    await ctx.route('**/api/uploads/**', (route) => {
+      const req = route.request();
+      if (req.method() !== 'PUT') return route.continue();
+      dropPuts += 1;
+      if (dropPuts === 1) return route.continue();
+      rejected += 1;
+      return route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'unauthorized', message: '로그인이 필요합니다.' } }),
+      });
+    });
+    const commits = [];
+    const watchCommit = (r) => {
+      if (r.url().includes('/files/commit')) commits.push(r.url());
+    };
+    page.on('request', watchCommit);
+    const dropChooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: '파일 올리기' }).click();
+    await (await dropChooser).setFiles([path.join(work, 'keep-first.txt'), path.join(work, 'cut-second.txt')]);
+    // 토스트는 몇 초 뒤 사라지므로 로그인 화면 안내와 함께 기다린다.
+    await Promise.all([
+      page.getByText('로그인이 끊겨 진행 중이던 전송을 멈췄습니다.').waitFor({ timeout: 15000 }),
+      page.getByText('로그인이 끊겼습니다').waitFor({ timeout: 15000 }),
+    ]);
+    t.ok('조각이 401 → 로그인 화면으로 가고 전송을 멈췄다고 알린다');
+    await page.getByRole('progressbar').waitFor({ state: 'detached', timeout: 10000 });
+    await page.waitForTimeout(1500);
+    page.off('request', watchCommit);
+    await ctx.unroute('**/api/uploads/**');
+    t.must(rejected === 1, `401 을 받은 뒤 조각을 더 보내지 않는다 (401 ${rejected}번)`);
+    t.must(commits.length === 0, `세션이 끊기면 먼저 올린 파일도 커밋하지 않는다 (commit ${commits.length}번)`);
+    t.must((await history()).length === beforeDrop, '세션이 끊긴 올리기는 이력을 바꾸지 않는다');
+    t.must(Object.keys(await sessionsInApp()).length >= 1, '끊긴 파일의 올리기 세션은 기억해 둔다(다시 로그인하면 이어 간다)');
     await ctx.close();
 
     // 클라이언트 모드(다른 주소)에서도 — 조각 올리기와 링크 받기가 CORS 에 막히지 않는다

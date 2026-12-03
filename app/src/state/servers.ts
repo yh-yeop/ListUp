@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_VERSION, REQUIRED_SERVER_API_LEVEL, type HealthResponse } from '@listup/shared';
 import { DEFAULT_API_BASE_URL, IS_CLIENT_BUILD } from '../api/client';
-import { serverUrlCandidates } from '../lib/pure/server-url';
+import { firstReachable, serverUrlCandidates } from '../lib/pure/server-url';
 import type { UnreachableReason } from '../lib/pure/troubleshoot';
 import {
   DEFAULT_SERVER_ID,
@@ -101,14 +101,20 @@ export type ServerCheck =
 /**
  * GET {url}/api/health 로 들어갈 수 있는 서버인지 확인한다. 토큰은 보내지 않는다.
  * 설치형 클라이언트는 서버와 따로 업데이트되므로 API 버전도 견준다.
+ *
+ * signal 은 결과가 더 필요 없어졌을 때 확인을 끊는 데 쓴다(resolveServer) — 끊기면 unreachable(network)로
+ * 끝나지만 부른 쪽이 이미 버린 결과다. (Hermes 에 AbortSignal.any 가 없어 리스너로 잇는다.)
  */
-export async function checkServer(url: string): Promise<ServerCheck> {
+export async function checkServer(url: string, signal?: AbortSignal): Promise<ServerCheck> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, HEALTH_TIMEOUT_MS);
+  const stop = () => controller.abort();
+  if (signal?.aborted) stop();
+  else signal?.addEventListener('abort', stop);
   try {
     let response: Response;
     try {
@@ -139,6 +145,7 @@ export async function checkServer(url: string): Promise<ServerCheck> {
     return { status: 'unreachable', reason: 'network' };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
 }
 
@@ -146,15 +153,22 @@ export { DEFAULT_SERVER_PORT, serverUrlCandidates } from '../lib/pure/server-url
 
 /**
  * 사람이 적은 주소(일부만 적어도 된다)를 실제로 닿는 서버 주소로. 후보를 한꺼번에 확인해 앞에서부터 처음
- * 닿은 것을 고른다 — 차례로 하면 닿지 않는 후보마다 기다려야 한다. 주소가 아니면 null, 아무 데도 안 닿으면
- * 첫 후보와 unreachable.
+ * 닿은 것을 고른다 — 차례로 하면 닿지 않는 후보마다 기다려야 한다. 고를 후보가 정해지면 뒤 후보는 기다리지
+ * 않고 끊는다(firstReachable): 전부 기다리면 https 가 바로 답해도 닫힌 4000 포트 후보가 시간 초과 5초를 다
+ * 채웠다. 주소가 아니면 null, 아무 데도 안 닿으면 첫 후보와 unreachable(이때는 모든 후보가 끝나야 안다).
  */
 export async function resolveServer(raw: string): Promise<{ url: string; check: ServerCheck } | null> {
   const candidates = serverUrlCandidates(raw);
   if (candidates.length === 0) return null;
-  const checks = await Promise.all(candidates.map((url) => checkServer(url)));
-  const index = checks.findIndex((check) => check.status !== 'unreachable');
-  return index >= 0 ? { url: candidates[index], check: checks[index] } : { url: candidates[0], check: checks[0] };
+  const rest = new AbortController();
+  const checks = candidates.map((url) => checkServer(url, rest.signal));
+  try {
+    const hit = await firstReachable(checks, (check) => check.status !== 'unreachable');
+    // 모두 안 닿았으면 첫 후보의 이유(시간 초과·연결 실패)를 그대로 돌려준다 — 연결 문제 해결 화면이 본다.
+    return hit ? { url: candidates[hit.index], check: hit.value } : { url: candidates[0], check: await checks[0] };
+  } finally {
+    rest.abort();
+  }
 }
 
 /** 들어갈 수 없는 서버를 고를 때 던진다. 화면이 이유(check)를 보고 할 일을 정한다. */

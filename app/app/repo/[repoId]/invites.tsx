@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Platform, Pressable, RefreshControl, Share, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, RefreshControl, Share, View } from 'react-native';
 import {
   ROLE_DESCRIPTION,
   ROLE_LABEL,
@@ -11,7 +11,6 @@ import {
   hasRole,
   type Invite,
   type RepoSummary,
-  type Role,
 } from '@listup/shared';
 import {
   Badge,
@@ -19,6 +18,8 @@ import {
   Button,
   Caption,
   Card,
+  Chip,
+  ChipGroup,
   Divider,
   EmptyState,
   ErrorNotice,
@@ -34,33 +35,26 @@ import { ApiError, api } from '../../../src/api/client';
 import { confirmAction, notifyError, notifySuccess } from '../../../src/lib/dialogs';
 import { isOwnHostUrl, shareableHostUrl, useHostStatus } from '../../../src/lib/desktop';
 import { inviteLinkFor, isLocalNetworkAddress } from '../../../src/lib/invite-link';
+import { EXPIRY_OPTIONS, INVITE_ROLES, USE_OPTIONS, useInvitePrefs } from '../../../src/lib/invite-prefs';
+import { showToast } from '../../../src/lib/toast';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useAuth } from '../../../src/state/auth';
 import { serverUrl } from '../../../src/state/servers';
-import { fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
+import { fontSize, monoFont, spacing, useTheme } from '../../../src/theme';
 
-const EXPIRY_OPTIONS = [
-  { label: '무제한', days: null },
-  { label: '1일', days: 1 },
-  { label: '7일', days: 7 },
-  { label: '30일', days: 30 },
-];
-
-const USE_OPTIONS = [
-  { label: '무제한', uses: null },
-  { label: '1회', uses: 1 },
-  { label: '5회', uses: 5 },
-  { label: '20회', uses: 20 },
-];
+/** 방금 만든 초대 줄을 강조해 두는 시간 — 목록에 그 줄이 보인 뒤부터 센다. */
+const FRESH_MS = 8000;
 
 export default function InvitesScreen() {
   const { repoId } = useLocalSearchParams<{ repoId: string }>();
   const { colors } = useTheme();
   const { user, activeServer } = useAuth();
-  const [role, setRole] = useState<Role>('viewer');
-  const [expiryDays, setExpiryDays] = useState<number | null>(7);
-  const [maxUses, setMaxUses] = useState<number | null>(null);
+  // 권한 · 기간 · 횟수는 마지막으로 만든 초대의 것을 기기에 기억해 두고 거기서 시작한다(lib/invite-prefs.ts).
+  const invitePrefs = useInvitePrefs();
+  const { role, expiryDays, maxUses } = invitePrefs.prefs;
   const [creating, setCreating] = useState(false);
+  /** 방금 만든 초대 — 여러 개 사이에서 어느 줄이 새것인지 잠깐 강조한다. */
+  const [fresh, setFresh] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   /** QR 을 펼친 초대. PC 화면에 띄워 두면 받는 사람이 폰 카메라로 찍어 바로 연다. */
   const [qrFor, setQrFor] = useState<string | null>(null);
@@ -78,12 +72,36 @@ export default function InvitesScreen() {
   // 회수는 서버 규칙대로 발급자 본인 또는 소유자만.
   const canRevoke = (invite: Invite) => invite.createdBy === user?.id || repo?.role === 'owner';
 
+  // 강조는 새 줄이 목록에 보인 뒤부터 센다 — 느린 연결에서 목록이 오기 전에 꺼지지 않게(파일 화면의 찾은 줄 강조와 같다).
+  const freshListed = fresh !== null && !!state.data?.invites.some((invite) => invite.id === fresh);
+  useEffect(() => {
+    if (!freshListed) return;
+    const timer = setTimeout(() => setFresh(null), FRESH_MS);
+    return () => clearTimeout(timer);
+  }, [fresh, freshListed]);
+
   async function create() {
+    // 기억한 설정을 읽기 전에 만들면 화면에 보이는 것과 다른(기본값) 초대가 나간다.
+    if (creating || !invitePrefs.loaded) return;
     setCreating(true);
     setError(null);
     try {
-      await api.createInvite(repoId, { role, expiresInDays: expiryDays, maxUses });
-      state.refresh();
+      const { invite } = await api.createInvite(repoId, { role, expiresInDays: expiryDays, maxUses });
+      // 실제로 만든 설정만 기억한다 — 칩을 눌러 보기만 한 것은 다음 기본값이 되지 않는다.
+      invitePrefs.remember({ role, expiryDays, maxUses });
+      setFresh(invite.id);
+      // 폼이 길어 폰에서는 새 초대가 화면 아래 목록에 생긴 것이 안 보인다 — 만들었다고 알리고, 다음에 할 일(링크 복사)을
+      // 바로 누르게 한다. 자동 복사가 아닌 것은 네트워크 응답 뒤라 브라우저가 사용자 동작으로 쳐 주지 않을 수 있어서다.
+      // notifyWithAction 은 info 색 고정이라 해낸 일 색(success)으로 직접 띄운다.
+      // 버튼 이름은 목록의 「링크 복사」를 품지 않게 짓는다 — 이름으로 찾는 e2e 가 둘에 걸리지 않게.
+      showToast({
+        title: '초대 코드를 만들었습니다.',
+        message: `${ROLE_LABEL[invite.role]} 권한 · ${formatInviteCode(invite.code)}`,
+        tone: 'success',
+        action: { label: '링크 바로 복사', onPress: () => void copyLink(invite) },
+      });
+      // 새 목록이 올 때까지 버튼을 잠가 둔다 — 그 사이 다시 누르면 코드가 하나 더 생긴다.
+      await state.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '초대 코드를 만들지 못했습니다.');
     } finally {
@@ -146,7 +164,9 @@ export default function InvitesScreen() {
     setRevoking(invite.id);
     try {
       await api.revokeInvite(invite.id);
-      state.refresh();
+      notifySuccess('초대 코드를 회수했습니다.');
+      // 새 목록이 올 때까지 로딩을 풀지 않는다 — 풀면 이미 회수한 옛 줄의 「회수」가 잠깐 되살아난다.
+      await state.refresh();
     } catch (err) {
       notifyError(err instanceof ApiError ? err.message : '회수하지 못했습니다.');
     } finally {
@@ -191,52 +211,69 @@ export default function InvitesScreen() {
               </Subtitle>
             </View>
 
-            <View style={{ gap: spacing.sm }}>
+            {/* 칩의 누르는 칸(TOUCH_MIN)이 보이는 알약보다 위아래로 커서, 제목과의 간격은 그 여백이 대신한다. */}
+            <View>
               <Caption>참여 권한</Caption>
-              <Row gap={spacing.xs}>
-                {(['viewer', 'editor'] as Role[]).map((value) => (
+              <ChipGroup accessibilityLabel="참여 권한">
+                {INVITE_ROLES.map((value) => (
                   <Chip
                     key={value}
                     label={ROLE_LABEL[value]}
                     active={role === value}
-                    onPress={() => setRole(value)}
+                    onPress={() => invitePrefs.change({ role: value })}
                   />
                 ))}
-              </Row>
+              </ChipGroup>
               <Caption>{ROLE_DESCRIPTION[role]}</Caption>
             </View>
 
-            <View style={{ gap: spacing.sm }}>
+            <View>
               <Caption>유효 기간</Caption>
-              <Row gap={spacing.xs} wrap>
+              <ChipGroup accessibilityLabel="유효 기간">
                 {EXPIRY_OPTIONS.map((option) => (
                   <Chip
                     key={option.label}
                     label={option.label}
                     active={expiryDays === option.days}
-                    onPress={() => setExpiryDays(option.days)}
+                    onPress={() => invitePrefs.change({ expiryDays: option.days })}
                   />
                 ))}
-              </Row>
+              </ChipGroup>
             </View>
 
-            <View style={{ gap: spacing.sm }}>
+            <View>
               <Caption>사용 가능 횟수</Caption>
-              <Row gap={spacing.xs} wrap>
+              <ChipGroup accessibilityLabel="사용 가능 횟수">
                 {USE_OPTIONS.map((option) => (
                   <Chip
                     key={option.label}
                     label={option.label}
                     active={maxUses === option.uses}
-                    onPress={() => setMaxUses(option.uses)}
+                    onPress={() => invitePrefs.change({ maxUses: option.uses })}
                   />
                 ))}
-              </Row>
+              </ChipGroup>
             </View>
 
             {error ? <ErrorNotice message={error} /> : null}
 
-            <Button label="초대 코드 만들기" icon="key-outline" onPress={create} loading={creating} full />
+            {/* 기억해 둔 설정이 기본값보다 넓을 수 있다(편집 · 기한 없음) — 모르고 그대로 만들지 않게 한 줄로 알린다. */}
+            {invitePrefs.restored ? (
+              <Caption>
+                지난번에 만든 설정으로 시작합니다 — {ROLE_LABEL[role]} 권한 · 기간{' '}
+                {EXPIRY_OPTIONS.find((option) => option.days === expiryDays)?.label} · 횟수{' '}
+                {USE_OPTIONS.find((option) => option.uses === maxUses)?.label}
+              </Caption>
+            ) : null}
+
+            <Button
+              label="초대 코드 만들기"
+              icon="key-outline"
+              onPress={create}
+              loading={creating}
+              disabled={!invitePrefs.loaded}
+              full
+            />
           </Card>
 
           {state.data && state.data.invites.length > 0 ? (
@@ -244,7 +281,13 @@ export default function InvitesScreen() {
               {state.data.invites.map((invite, index) => (
                 <View key={invite.id}>
                   {index > 0 ? <Divider /> : null}
-                  <View style={{ padding: spacing.lg, gap: spacing.sm }}>
+                  <View
+                    style={{
+                      padding: spacing.lg,
+                      gap: spacing.sm,
+                      backgroundColor: invite.id === fresh ? colors.accentSoft : undefined,
+                    }}
+                  >
                     <Row style={{ justifyContent: 'space-between' }}>
                       <Body
                         style={{
@@ -256,10 +299,13 @@ export default function InvitesScreen() {
                       >
                         {formatInviteCode(invite.code)}
                       </Body>
-                      <Badge
-                        label={invite.active ? '사용 가능' : '사용 불가'}
-                        tone={invite.active ? 'success' : 'neutral'}
-                      />
+                      <Row gap={spacing.sm}>
+                        {invite.id === fresh ? <Badge label="방금 만듦" tone="accent" /> : null}
+                        <Badge
+                          label={invite.active ? '사용 가능' : '사용 불가'}
+                          tone={invite.active ? 'success' : 'neutral'}
+                        />
+                      </Row>
                     </Row>
 
                     <Row gap={spacing.md} wrap>
@@ -362,41 +408,5 @@ export default function InvitesScreen() {
         </>
       )}
     </Screen>
-  );
-}
-
-function Chip({
-  label,
-  active,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="radio"
-      aria-checked={active}
-      style={({ pressed }) => ({
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.sm - 2,
-        borderRadius: radius.pill,
-        backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
-        opacity: pressed ? 0.75 : 1,
-      })}
-    >
-      <Body
-        style={{
-          color: active ? colors.accent : colors.textMuted,
-          fontSize: fontSize.sm,
-          fontWeight: active ? '700' : '500',
-        }}
-      >
-        {label}
-      </Body>
-    </Pressable>
   );
 }

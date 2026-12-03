@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, RefreshControl, Text, View, type TextInput } from 'react-native';
 import {
   MAX_FILES_PER_REPO,
@@ -36,6 +36,7 @@ import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/
 import { confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
 import { parentPath, shortcutsSupported, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
+import { useFileDrop, type DropPlan, type DroppedItem, type FileDropVia } from '../../../src/lib/file-drop';
 import { downloadFromRepo, pickFiles, pickFolder, type PickedFolder } from '../../../src/lib/files';
 import { listRepoFolder } from '../../../src/lib/folder-compare';
 import { localFolderSupported } from '../../../src/lib/local-folder';
@@ -51,7 +52,7 @@ import {
   type RemoteFiles,
   type UploadItem,
 } from '../../../src/lib/transfer';
-import { TransferBusy, runTransfer, useTransfers } from '../../../src/lib/transfer-store';
+import { TransferBusy, runTransfer, useFinishedSeq, useUploadActive } from '../../../src/lib/transfer-store';
 import { useAsync } from '../../../src/lib/useAsync';
 import { fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
 
@@ -93,8 +94,9 @@ export default function RepoFilesScreen() {
   const [path, setPath] = useState(() => (typeof initialPath === 'string' ? (normalizePath(initialPath) ?? '') : ''));
   const [sort, setSort] = useFileSort();
   // 올리기는 화면 밖(전송 스토어)에서 이어진다 — 다른 탭에 다녀와도 이 저장소에 올리는 중이면 버튼을 막는다.
-  const transfers = useTransfers(repoId);
-  const uploading = transfers.active !== null;
+  // 값 하나씩만 구독한다 — 스토어 전체(useTransfers)를 구독하면 진행률 이벤트마다 이 화면이 통째로 다시 그려진다.
+  const uploading = useUploadActive(repoId);
+  const finishedSeq = useFinishedSeq(repoId);
   // 선택기가 돌아온 뒤 올리기 시작까지(크기 검사·목록 대조·확인) 다시 누르지 못하게 한다.
   const [preparing, setPreparing] = useState(false);
   const [busyPath, setBusyPath] = useState<string | null>(null);
@@ -141,18 +143,19 @@ export default function RepoFilesScreen() {
   );
 
   // 이 저장소의 올리기가 끝나면(화면을 떠났다 돌아온 뒤에 끝나도) 목록을 다시 읽는다. 첫 렌더는 건너뛴다.
-  const seenFinished = useRef(transfers.finishedSeq);
+  const seenFinished = useRef(finishedSeq);
   useEffect(() => {
-    if (seenFinished.current === transfers.finishedSeq) return;
-    seenFinished.current = transfers.finishedSeq;
+    if (seenFinished.current === finishedSeq) return;
+    seenFinished.current = finishedSeq;
     state.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transfers.finishedSeq]);
+  }, [finishedSeq]);
 
   const repo = state.data?.repo;
   const tree = state.data?.tree;
-  const dirs = tree ? sortDirs(tree.dirs, sort) : [];
-  const files = tree ? sortFiles(tree.files, sort) : [];
+  // 정렬은 목록 · 기준이 바뀔 때만 — 메뉴 펼치기 · 고르기 · 이름 입력처럼 다른 상태가 바뀌는 렌더마다 다시 하지 않는다.
+  const dirs = useMemo(() => (tree ? sortDirs(tree.dirs, sort) : []), [tree, sort]);
+  const files = useMemo(() => (tree ? sortFiles(tree.files, sort) : []), [tree, sort]);
   // 폴더를 옮긴 직후에는 새 목록이 올 때까지 이전 폴더의 tree 가 남는다. 그 기준으로
   // 덮어쓰기 확인·「이미 올라가 있음」 판정을 하면 틀리므로 목록이 최신일 때만 올린다.
   const treeFresh = !state.loading && tree?.path === path;
@@ -223,7 +226,7 @@ export default function RepoFilesScreen() {
   }
 
   /** 고른 파일 — 목록이 바뀌어 사라진 것은 빼고, 화면 순서대로. */
-  const chosen = files.filter((file) => selected.has(file.path));
+  const chosen = useMemo(() => files.filter((file) => selected.has(file.path)), [files, selected]);
 
   /** 고른 파일을 차례로 받는다. 한 번에 여러 다운로드를 열면 브라우저가 막거나 선택기가 겹친다. */
   async function downloadSelected() {
@@ -485,6 +488,11 @@ export default function RepoFilesScreen() {
       notifyError('파일을 선택하지 못했습니다.');
       return;
     }
+    await startFileUpload(sources);
+  }
+
+  /** 고르거나 놓은 낱개 파일을 지금 폴더에 — 「파일 올리기」와 끌어다 놓기 · 붙여넣기가 같이 쓴다. */
+  async function startFileUpload(sources: UploadSource[]) {
     if (sources.length === 0) return;
     setPreparing(true);
     try {
@@ -532,6 +540,11 @@ export default function RepoFilesScreen() {
       notifyError('폴더를 선택하지 못했습니다.');
       return;
     }
+    await startFolderUpload(picked);
+  }
+
+  /** 고르거나 놓은 폴더 하나를 구조 그대로 지금 폴더 아래에 — 「폴더 올리기」와 끌어다 놓기가 같이 쓴다. */
+  async function startFolderUpload(picked: PickedFolder) {
     const { sources, truncated } = picked;
     if (sources.length === 0) return;
     setPreparing(true);
@@ -576,6 +589,68 @@ export default function RepoFilesScreen() {
       setPreparing(false);
     }
   }
+
+  /**
+   * 창에 놓거나 붙여넣은 파일(lib/file-drop.ts) — 버튼으로 고른 것과 **같은 함수**로 넘긴다(검사 · 덮어쓰기 확인 · 한도 ·
+   * 이어 올리기가 그대로). 처리기는 파일을 다 모은 뒤 불리므로 여기의 path · tree 는 그때 보고 있는 폴더다.
+   */
+  function onFilesDropped(plan: DropPlan<DroppedItem>, via: FileDropVia) {
+    // 모으는 사이 올리기가 시작됐거나 권한이 바뀌었을 수 있다.
+    if (!canDrop) {
+      onDropRefused();
+      return;
+    }
+    switch (plan.kind) {
+      case 'empty':
+        // 붙여넣기에 파일이 없던 것은 조용히 — 끌어다 놓은 빈 폴더만 알린다.
+        if (via === 'drop') notify(plan.folderName ? `'${plan.folderName}' 폴더에 올릴 파일이 없습니다.` : '올릴 파일이 없습니다.');
+        return;
+      case 'mixed':
+        notifyError('폴더는 한 번에 하나만 놓을 수 있습니다.', '폴더 하나만 놓거나, 파일만 골라 놓으세요.');
+        return;
+      case 'files':
+        // 「파일 올리기」와 같은 조건 — 폴더를 막 옮겨 목록이 아직 이전 폴더 것이면 덮어쓰기 판정이 틀린다.
+        if (!treeFresh) {
+          notify('목록을 불러오는 중입니다.', '잠시 뒤 다시 놓아 주세요.');
+          return;
+        }
+        if (via === 'paste') {
+          // 붙여넣기는 무심코 누르기 쉽고(Ctrl+V) 무엇이 클립보드에 있는지 보이지 않는다 — 여럿이 보는 저장소에
+          // 올리기 전에 이름을 보여 주고 한 번 묻는다. 끌어다 놓기는 파일을 보고 한 동작이라 묻지 않는다.
+          const names = plan.items.map((item) => item.path);
+          void confirmAction({
+            title: names.length === 1 ? `'${names[0]}' 을(를) 올릴까요?` : `붙여넣은 파일 ${names.length}개를 올릴까요?`,
+            message: names.length === 1 ? undefined : names.slice(0, 5).join(', ') + (names.length > 5 ? ' …' : ''),
+            confirmLabel: '올리기',
+          }).then((ok) => {
+            if (ok) void startFileUpload(plan.items.map((item) => item.source));
+          });
+          return;
+        }
+        void startFileUpload(plan.items.map((item) => item.source));
+        return;
+      case 'folder':
+        void startFolderUpload({ sources: plan.items.map((item) => item.source), truncated: plan.truncated });
+        return;
+    }
+  }
+
+  /** 지금은 받을 수 없는데 놓았다 — 왜인지 알린다(말없이 무시하면 고장으로 보인다). */
+  function onDropRefused() {
+    if (!repo) return;
+    if (snapshotId) notify('과거 시점에서는 올릴 수 없습니다.', '「현재로 돌아가기」를 누른 뒤 놓아 주세요.');
+    else if (!isEditor) notify('열람 권한이라 직접 올릴 수 없습니다.', '「변경 제안 만들기」로 보내면 편집자가 검토 후 반영합니다.');
+    else notify('올리는 중입니다.', '끝난 뒤 다시 놓아 주세요.');
+  }
+
+  // 올리는 중 · 준비 중(검사 · 확인)에는 받지 않는다 — 버튼이 막히는 것과 같은 조건.
+  const canDrop = canEdit && !uploading && !preparing;
+  const { dragging } = useFileDrop({
+    accept: canDrop,
+    onDrop: onFilesDropped,
+    onRefused: onDropRefused,
+    onError: () => notifyError('놓은 파일을 읽지 못했습니다.'),
+  });
 
   /** 파일 하나, 또는 폴더를 zip 으로 받는다. */
   async function download(targetPath: string, fileName: string, archive = false) {
@@ -698,6 +773,7 @@ export default function RepoFilesScreen() {
       }
     >
       <Stack.Screen options={{ title: repo?.name ?? '저장소' }} />
+      {dragging ? <DropHint target={path} /> : null}
 
       {state.loading && !repo ? (
         <Loading />
@@ -1279,6 +1355,44 @@ function RenameRow({
  * ⋯ 로 펼친 행 동작. 좁은 폰에서 아이콘 넷이 이름을 가려, 행에는 받기와 ⋯ 만 두고 나머지는 여기 글자로 보인다.
  * 왼쪽은 행의 이름 줄에 맞춘다(행 여백 + 아이콘 20 + 간격).
  */
+/**
+ * 파일을 창 위로 끄는 동안만 보이는 "여기에 놓으세요" 표시. 화면 전체를 덮지만 포인터를 받지 않아(놓기는 window 가 받는다)
+ * 아래 화면을 가리지 않고, 장식이라 스크린리더에서는 숨긴다 — 끌어다 놓기는 「파일 올리기」 버튼의 다른 길일 뿐이다.
+ */
+function DropHint({ target }: { target: string }) {
+  const { colors } = useTheme();
+  return (
+    <View
+      aria-hidden
+      pointerEvents="none"
+      // 웹 전용 표시(네이티브에서는 dragging 이 늘 false) — 스크롤 위치와 상관없이 창에 붙인다.
+      style={[
+        { position: 'fixed' as 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 50 },
+        { alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
+      ]}
+    >
+      <View
+        style={{
+          backgroundColor: colors.accentSoft,
+          borderColor: colors.accent,
+          borderWidth: 2,
+          borderStyle: 'dashed',
+          borderRadius: radius.md,
+          paddingVertical: spacing.lg,
+          paddingHorizontal: spacing.lg,
+          alignItems: 'center',
+          gap: spacing.xs,
+          maxWidth: 420,
+        }}
+      >
+        <Ionicons name="cloud-upload-outline" size={28} color={colors.accent} />
+        <Body style={{ fontWeight: '600', color: colors.accent }}>여기에 놓아 올리기</Body>
+        <Caption>{target ? `'${target}' 폴더에 올립니다.` : '저장소 맨 위에 올립니다.'}</Caption>
+      </View>
+    </View>
+  );
+}
+
 function RowMenu({ children }: { children: ReactNode }) {
   return (
     <Row

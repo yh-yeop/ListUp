@@ -63,10 +63,12 @@ export default async function run(t, env) {
     body: bytes,
   });
   const { blob } = (await api(A, `/api/uploads/${upload.id}/complete`, {}, token)).json;
+  const made = [];
   for (let i = 1; i <= 32; i++) {
     const n = String(i).padStart(2, '0');
     const res = await api(A, `/api/repos/${repo.id}/proposals`, { title: `제안 ${n}`, changes: [{ path: `p${n}.txt`, blobHash: blob.hash }] }, token);
     if (res.status !== 201) throw new Error(`제안을 만들지 못했습니다 (${res.status}): ${JSON.stringify(res.json)}`);
+    made.push(res.json.proposal);
   }
 
   await page.goto(`${A}/repo/${repo.id}/proposals`);
@@ -78,6 +80,55 @@ export default async function run(t, env) {
   t.must((await visible('제안 02').count()) === 1, '더 보기 → 나머지 #2·#1');
   await more.waitFor({ state: 'hidden' });
   t.ok('다 받으면 더 보기가 사라진다');
+
+  // ── 제안 상세 — 반영 뒤 새 상세가 올 때까지 버튼이 되살아나지 않는다 (REFACTOR U3-8) ──
+  const toMerge = made[31];
+  await page.goto(`${A}/proposal/${toMerge.id}`);
+  const mergeButton = page.getByRole('button', { name: '저장소에 반영' }).filter({ visible: true });
+  await mergeButton.waitFor();
+  // 반영 뒤의 상세 다시 받기(GET)만 늦춘다 — 그 사이가 옛 status 로 버튼이 되살아나던 틈이다.
+  const detailCall = (url) => url.pathname === `/api/proposals/${toMerge.id}`;
+  await page.route(detailCall, async (route) => {
+    if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 2500));
+    await route.continue().catch(() => {});
+  });
+  await mergeButton.click(); // 확인 창은 위의 dialog 처리기가 받는다
+  await page.getByText('제안을 반영했습니다.').waitFor();
+  t.ok('반영 → 「제안을 반영했습니다.」 토스트');
+  await page.waitForTimeout(400);
+  t.must((await mergeButton.count()) === 1 && (await mergeButton.isDisabled()), '새 상세가 오기 전에는 「저장소에 반영」이 막혀 있다(다시 못 누른다)');
+  await page.getByText('저장소에 반영되었습니다. 파일 목록에서 확인할 수 있습니다.').filter({ visible: true }).waitFor({ timeout: 10_000 });
+  t.must((await mergeButton.count()) === 0, '새 상세가 오면 반영 버튼이 사라진다');
+  await page.unroute(detailCall);
+
+  // ── 제안 상세 — 의견 등록 실패는 의견 칸 안에 (화면 위쪽이 아니라 누른 자리 가까이) ──
+  const toComment = made[30];
+  await page.goto(`${A}/proposal/${toComment.id}`);
+  const commentInput = page.getByPlaceholder('검토 의견을 적어 주세요.').filter({ visible: true });
+  const commentButton = page.getByRole('button', { name: '의견 등록' }).filter({ visible: true });
+  await commentInput.fill('이름을 고쳐 주세요');
+  const commentCall = (url) => url.pathname === `/api/proposals/${toComment.id}/comments`;
+  await page.route(commentCall, (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'bad_request', message: '의견을 받지 못했습니다(시험).' } }),
+    }),
+  );
+  await commentButton.click();
+  const commentError = page.getByRole('alert').filter({ hasText: '의견을 받지 못했습니다(시험).' }).filter({ visible: true });
+  await commentError.waitFor();
+  const y = async (locator) => (await locator.boundingBox())?.y ?? Number.NaN;
+  t.must(
+    (await y(commentInput)) < (await y(commentError)) && (await y(commentError)) < (await y(commentButton)),
+    '의견 등록 실패 → 오류가 의견 칸과 「의견 등록」 버튼 사이에 보인다',
+  );
+  t.must((await commentInput.inputValue()) === '이름을 고쳐 주세요', '실패해도 적던 의견은 남는다');
+  await page.unroute(commentCall);
+  await commentButton.click();
+  await visible('이름을 고쳐 주세요').waitFor();
+  await commentError.waitFor({ state: 'hidden' });
+  t.ok('다시 누르면 의견이 남고 오류가 사라진다');
 
   await ctx.close();
 }

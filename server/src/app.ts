@@ -7,6 +7,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { API_LEVEL, API_VERSION, type ApiErrorBody, type HealthResponse } from '@listup/shared';
 import type { AppContext } from './context.ts';
+import { registerCompression } from './lib/compress.ts';
 import { ApiError } from './lib/errors.ts';
 import { tokenHash, verifyToken } from './lib/auth.ts';
 import type { AuthUser } from './lib/request.ts';
@@ -63,6 +64,10 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
     // 인증은 Bearer 헤더로만 하므로 쿠키용 credentials 는 열지 않는다.
     origin: ctx.config.corsOrigin.trim() === '*' ? true : corsOrigins,
     exposedHeaders: ['Content-Disposition'],
+    // 사전 요청(OPTIONS) 결과를 10분 기억시킨다. 없으면 브라우저 기본(5초)이 지날 때마다 같은 URL 에도
+    // OPTIONS 가 한 번 더 나간다 — 다른 오리진에서 Authorization 을 붙이는 PC 앱·클라이언트 모드 웹이 그렇다.
+    // 600초는 Chromium 이 받아 주는 상한(2시간)·Firefox 상한(24시간) 안이고, CORS 설정을 바꿔도 10분이면 반영된다.
+    maxAge: 600,
   });
 
   await app.register(multipart, {
@@ -72,6 +77,9 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
       fields: 10,
     },
   });
+
+  // 응답 gzip 압축(API JSON·웹 번들). 아래 보호 헤더 훅과 같은 이유로 라우트들보다 먼저 건다.
+  registerCompression(app);
 
   // 웹 응답(정적 파일·SPA 폴백)에 붙는 브라우저 보호 헤더.
   // 훅은 등록된 뒤에 만들어지는 라우트에만 붙으므로 정적 서빙보다 먼저 건다.
@@ -100,8 +108,9 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
       setHeaders(res, filePath) {
         const relative = path.relative(staticRoot, filePath).split(path.sep).join('/');
         let cache = 'public, max-age=0';
-        if (relative.startsWith('_expo/')) {
-          // Expo 웹 번들은 파일명에 해시가 들어가므로 영원히 캐시해도 된다.
+        if (relative.startsWith('_expo/') || relative.startsWith('assets/')) {
+          // Expo 웹 번들(_expo)과 글꼴·그림(assets)은 파일명에 내용 해시가 들어가므로 영원히 캐시해도 된다.
+          // assets 를 빼 두면 아이콘 글꼴마다 화면을 열 때 재검증 요청이 한 번씩 나간다.
           cache = 'public, max-age=31536000, immutable';
         } else if (relative === 'index.html') {
           // 번들 이름이 바뀌면 index.html 이 새로 내려가야 하므로 매번 재검증한다.

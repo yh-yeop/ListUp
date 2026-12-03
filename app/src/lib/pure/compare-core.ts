@@ -29,6 +29,12 @@ export interface Comparison {
 
 const nfc = (value: string) => value.normalize('NFC');
 
+/**
+ * 결과 정렬 순서. 로케일·옵션을 준 localeCompare 는 비교할 때마다 Collator 를 새로 만들어 파일 수천 개에서
+ * 수십 배 느리다 — 하나를 만들어 두고 쓴다. 순서는 예전 localeCompare(…, 'ko', { numeric: true }) 와 같다.
+ */
+const pathOrder = new Intl.Collator('ko', { numeric: true });
+
 export function compareFolder(repoFiles: RepoFile[], localEntries: LocalEntry[], byName: boolean): Comparison {
   const keyOfRepo = (file: RepoFile) => nfc(byName ? file.name : file.relativePath);
   const keyOfLocal = (entry: LocalEntry) => nfc(byName ? entry.name : entry.relativePath);
@@ -59,9 +65,8 @@ export function compareFolder(repoFiles: RepoFile[], localEntries: LocalEntry[],
   }
   const localOnly = localEntries.filter((entry) => !repoByKey.has(keyOfLocal(entry)));
 
-  const byPath = <T extends { relativePath: string }>(a: T, b: T) =>
-    a.relativePath.localeCompare(b.relativePath, 'ko', { numeric: true });
-  both.sort((a, b) => a.key.localeCompare(b.key, 'ko', { numeric: true }));
+  const byPath = <T extends { relativePath: string }>(a: T, b: T) => pathOrder.compare(a.relativePath, b.relativePath);
+  both.sort((a, b) => pathOrder.compare(a.key, b.key));
   repoOnly.sort(byPath);
   localOnly.sort(byPath);
   return { both, repoOnly, localOnly, groupedNames };

@@ -30,7 +30,7 @@ import {
 } from '../../src/components/ui';
 import { ProposalStatusBadge } from '../../src/components/ProposalStatusBadge';
 import { ApiError, api } from '../../src/api/client';
-import { confirmAction, notify, notifyError } from '../../src/lib/dialogs';
+import { confirmAction, notify, notifyError, notifySuccess } from '../../src/lib/dialogs';
 import { downloadFile } from '../../src/lib/files';
 import { useAsync } from '../../src/lib/useAsync';
 import { useAuth } from '../../src/state/auth';
@@ -47,7 +47,9 @@ export default function ProposalDetailScreen() {
   const { user } = useAuth();
   const [comment, setComment] = useState('');
   const [action, setAction] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  // 오류는 누른 자리 가까이에 — 의견 등록 실패는 맨 아래 의견 칸에, 반영·닫기·다시 열기 실패는 그 버튼 줄 위에.
+  // (한 곳에만 띄우면 긴 파일 목록 아래에서 의견을 쓰던 사람이 실패를 못 본다.)
+  const [actionError, setActionError] = useState<{ where: 'comment' | 'action'; message: string } | null>(null);
   // 닫기를 누르면 이유를 적는 칸을 연다(선택). 이유는 닫은 사람의 의견으로 남아 작성자가 "내 제안"에서 본다.
   const [closing, setClosing] = useState(false);
   const [closeReason, setCloseReason] = useState('');
@@ -64,24 +66,37 @@ export default function ProposalDetailScreen() {
   // 닫기·다시 열기는 서버 규칙대로 작성자 본인 또는 editor 이상만.
   const canManage = canMerge || (!!proposal && !!user && user.id === proposal.author.id);
 
-  async function run(name: string, fn: () => Promise<unknown>) {
+  /**
+   * done 은 성공했을 때 띄울 알림. 의견은 바로 위 목록에 생기고 칸이 비워지는 것이 표시라 따로 띄우지 않는다.
+   *
+   * 새 상세를 받을 때까지 action 을 풀지 않는다 — 먼저 풀면 옛 status 로 「저장소에 반영」·「다시 열기」가 잠깐
+   * 되살아나, 느린 연결에서 한 번 더 눌러 "이미 처리된 제안" 오류를 보게 된다.
+   * (새로 받기가 연결 문제로 실패하면 useAsync 가 옛 data 를 지키므로 그때는 옛 버튼이 다시 보인다 — 서버가 409 로 막는다.)
+   */
+  async function run(name: 'merge' | 'close' | 'reopen' | 'comment', fn: () => Promise<unknown>, done?: string) {
+    const where = name === 'comment' ? 'comment' : 'action';
     setAction(name);
     setActionError(null);
     try {
       await fn();
-      state.refresh();
+      // 알림은 기다리기 전에 — 서버에서는 이미 끝난 일이다.
+      if (done) notifySuccess(done);
+      await state.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
-        // 충돌·이미 처리됨 같은 409 는 화면의 conflicts·mergeable·status 가 옛 값이라는 뜻 — 새로 받아야 같은 오류가 반복되지 않는다.
-        if (err.status === 409) state.refresh();
         const conflicts = err.conflicts;
-        setActionError(
-          conflicts.length > 0
-            ? `${err.message}\n충돌한 파일: ${conflicts.join(', ')}`
-            : err.message,
-        );
+        // 오류 표시가 새로 받기보다 늦지 않게 먼저 적는다.
+        setActionError({
+          where,
+          message:
+            conflicts.length > 0
+              ? `${err.message}\n충돌한 파일: ${conflicts.join(', ')}`
+              : err.message,
+        });
+        // 충돌·이미 처리됨 같은 409 는 화면의 conflicts·mergeable·status 가 옛 값이라는 뜻 — 새로 받아야 같은 오류가 반복되지 않는다.
+        if (err.status === 409) await state.refresh();
       } else {
-        setActionError('요청을 처리하지 못했습니다.');
+        setActionError({ where, message: '요청을 처리하지 못했습니다.' });
       }
     } finally {
       setAction(null);
@@ -96,17 +111,22 @@ export default function ProposalDetailScreen() {
       confirmLabel: '반영하기',
     });
     if (!ok) return;
-    await run('merge', () => api.mergeProposal(proposal.id));
+    await run('merge', () => api.mergeProposal(proposal.id), '제안을 반영했습니다.');
   }
 
   async function close() {
     if (!proposal) return;
     const reason = closeReason.trim();
-    await run('close', async () => {
-      await api.closeProposal(proposal.id, reason || undefined);
-      setClosing(false);
-      setCloseReason('');
-    });
+    // 알림에 닫는 이유는 넣지 않는다 — 이유는 의견으로 남아 화면에 보인다(같은 글이 두 번 뜨지 않게).
+    await run(
+      'close',
+      async () => {
+        await api.closeProposal(proposal.id, reason || undefined);
+        setClosing(false);
+        setCloseReason('');
+      },
+      '제안을 닫았습니다.',
+    );
   }
 
   async function submitComment() {
@@ -180,8 +200,6 @@ export default function ProposalDetailScreen() {
             </Card>
           ) : null}
 
-          {actionError ? <ErrorNotice message={actionError} /> : null}
-
           <Card padded={false} style={{ paddingVertical: spacing.sm }}>
             <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm }}>
               <Body style={{ fontWeight: '600' }}>바뀌는 파일 ({proposal.changes.length})</Body>
@@ -199,6 +217,8 @@ export default function ProposalDetailScreen() {
               </View>
             ))}
           </Card>
+
+          {actionError?.where === 'action' ? <ErrorNotice message={actionError.message} /> : null}
 
           {proposal.status === 'open' ? (
             canManage ? (
@@ -225,7 +245,7 @@ export default function ProposalDetailScreen() {
               <Button
                 label="다시 열기"
                 variant="secondary"
-                onPress={() => void run('reopen', () => api.reopenProposal(proposal.id))}
+                onPress={() => void run('reopen', () => api.reopenProposal(proposal.id), '제안을 다시 열었습니다.')}
                 loading={action === 'reopen'}
                 disabled={action !== null}
               />
@@ -313,6 +333,7 @@ export default function ProposalDetailScreen() {
                 style={{ minHeight: 72, textAlignVertical: 'top' }}
               />
             </Field>
+            {actionError?.where === 'comment' ? <ErrorNotice message={actionError.message} /> : null}
             <Button
               label="의견 등록"
               onPress={submitComment}

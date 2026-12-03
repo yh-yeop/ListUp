@@ -9,7 +9,7 @@ import { ListUpError, type FileSource, type ListUpClient } from './client.ts';
 import { requireAbsolute, saveResponse } from './local.ts';
 
 /**
- * MCP 도구 — 1차는 열람자도 쓸 수 있는 읽기와 제안·의견뿐이다(직접 편집·병합·관리는 2차, TODO.md).
+ * MCP 도구 — 열람자도 쓸 수 있는 읽기(휴지통·이름 찾기·폴더 zip 포함)와 제안·의견뿐이다(직접 편집·병합·관리는 2차, TODO.md).
  *
  * 무엇을 할 수 있는지는 서버가 그 계정의 역할로 판정한다. 그래서 여기서 역할을 미리 막지 않고, 서버가 준
  * 오류 문장을 그대로 도구 오류로 돌려준다.
@@ -17,6 +17,11 @@ import { requireAbsolute, saveResponse } from './local.ts';
 
 /** 나의 제안 목록(`/proposals/mine`)이 생긴 서버 수준. */
 const MY_PROPOSALS_API_LEVEL = 5;
+/** 휴지통(`/trash`)이 생긴 서버 수준. MCP 가 받는 최소 수준(2)보다 높아 도구에서 따로 본다. */
+const TRASH_API_LEVEL = 3;
+/** find_files 가 돌려주는 기본·최대 개수 — 목록 전체(최대 5000개)를 맥락에 싣지 않으려고 만든 도구라 작게 둔다. */
+const FIND_DEFAULT_LIMIT = 50;
+const FIND_MAX_LIMIT = 500;
 /** read_file 이 한 번에 돌려주는 기본·최대 바이트. AI 의 맥락을 한 파일이 다 먹지 않게. */
 const READ_DEFAULT_BYTES = 200_000;
 const READ_MAX_BYTES = 2_000_000;
@@ -112,6 +117,41 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
   );
 
   server.registerTool(
+    'find_files',
+    {
+      title: '파일 이름 찾기',
+      description:
+        '이름이나 경로에 query 가 들어간 파일을 하위 폴더까지 찾는다(대소문자 무시, 내용은 찾지 않는다). ' +
+        `맞는 것 중 앞 limit 개(기본 ${FIND_DEFAULT_LIMIT})만 돌려주고 전체 수는 total 에 담는다 — 목록 전체를 받는 ` +
+        'list_files recursive 보다 가볍다. 서버 1.2 이하에서는 그 폴더 바로 아래만 찾는다(searchedSubfolders: false).',
+      inputSchema: {
+        repoId,
+        query: z.string().trim().min(1).describe('찾을 글자 — 파일 이름·경로의 일부 (예: 회의록, .pdf)'),
+        path: z.string().optional().describe('이 폴더 아래에서만 찾는다. 없거나 빈 값이면 저장소 전체'),
+        snapshotId,
+        limit: limit(FIND_MAX_LIMIT),
+      },
+      annotations: READ,
+    },
+    run(async (args) => {
+      const listing = await client.listFiles(args.repoId, { path: args.path, snapshotId: args.snapshotId, recursive: true });
+      // macOS 에서 올린 한글 이름은 자모가 풀려(NFD) 있을 수 있다 — 맞춰 놓고 견준다.
+      const fold = (s: string) => s.normalize('NFC').toLowerCase();
+      const needle = fold(args.query);
+      const matched = listing.files.filter((f) => fold(f.path).includes(needle));
+      const max = args.limit ?? FIND_DEFAULT_LIMIT;
+      return json({
+        query: args.query,
+        total: matched.length,
+        truncated: matched.length > max,
+        // recursive 를 모르는 옛 서버는 그 폴더 바로 아래만 준다 — 못 찾은 것을 "없다"로 읽지 않게 알린다.
+        searchedSubfolders: listing.recursive === true,
+        files: matched.slice(0, max),
+      });
+    }),
+  );
+
+  server.registerTool(
     'read_file',
     {
       title: '파일 읽기',
@@ -190,6 +230,28 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
   );
 
   server.registerTool(
+    'list_trash',
+    {
+      title: '휴지통',
+      description:
+        '지워서 지금 저장소에 없는 파일, 최근에 지운 것부터 (경로·지운 사람·시각·blobHash·beforeSnapshotId). ' +
+        '지워진 내용은 beforeSnapshotId 를 snapshotId 로 주어 read_file·download_file 하고, 되살리기는 그 path 와 ' +
+        'blobHash 로 propose_changes 한다. 지운 뒤 같은 경로에 다시 생긴 파일은 나오지 않는다.',
+      inputSchema: { repoId, limit: limit(500) },
+      annotations: READ,
+    },
+    run(async (args) => {
+      if (health.apiLevel < TRASH_API_LEVEL) {
+        throw new Error(`이 서버(기능 수준 ${health.apiLevel})에는 휴지통이 없습니다. 서버 1.5.0 이상이 필요합니다.`);
+      }
+      const entries = await client.trash(args.repoId);
+      // 서버는 나눠 주지 않고 최근 500개까지 한 번에 준다 — limit 은 맥락을 아끼려고 여기서 자른다.
+      const max = args.limit ?? entries.length;
+      return json({ total: entries.length, truncated: entries.length > max, entries: entries.slice(0, max) });
+    }),
+  );
+
+  server.registerTool(
     'list_proposals',
     {
       title: '제안 목록',
@@ -257,6 +319,31 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
     run(async (args) => {
       const target = requireAbsolute(args.localPath);
       const res = await client.openRaw(fileSource(args));
+      const size = await saveResponse(res, target, args.overwrite ?? false);
+      return json({ saved: target, size });
+    }),
+  );
+
+  server.registerTool(
+    'download_folder',
+    {
+      title: '폴더 내려받기 (zip)',
+      description:
+        '폴더 아래 전체(path 가 없으면 저장소 전체)를 zip 하나로 묶어 이 컴퓨터의 localPath(절대 경로, .zip)에 ' +
+        '저장한다. 이미 있으면 overwrite: true 일 때만 덮어쓴다. zip 안 맨 위 폴더는 그 폴더(저장소 전체면 저장소) 이름이다.',
+      inputSchema: {
+        repoId,
+        path: z.string().optional().describe('폴더 경로. 없거나 빈 값이면 저장소 전체'),
+        snapshotId,
+        localPath: z.string().min(1).describe('저장할 zip 파일의 절대 경로 (폴더가 없으면 만든다)'),
+        overwrite: z.boolean().optional().describe('이미 있는 파일을 덮어쓴다 (기본 false)'),
+      },
+      // 저장소는 읽기만 하지만 이 컴퓨터에 파일을 쓴다 — download_file 과 같게 둔다.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    run(async (args) => {
+      const target = requireAbsolute(args.localPath);
+      const res = await client.openArchive(args.repoId, { path: args.path, snapshotId: args.snapshotId });
       const size = await saveResponse(res, target, args.overwrite ?? false);
       return json({ saved: target, size });
     }),

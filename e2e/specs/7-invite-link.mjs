@@ -40,6 +40,35 @@ export default async function run(t, env) {
     // 안내는 모달이 아니라 화면 안 토스트로 뜬다.
     const toast = page.getByRole('status').filter({ hasText: '같은 공유기(네트워크) 안에서만' });
     t.must((await toast.count()) === 1 && dialogs.length === 0, 'localhost 주소면 같은 네트워크에서만 열린다고 토스트로 경고');
+
+    // 초대 만들기: 만든 직후 토스트의 버튼으로 바로 복사, 새 줄 강조, 고른 설정은 다음에도 그대로.
+    // 떠 있는 복사 토스트는 화면 아래에 붙어 있어 버튼을 가릴 수 있다 — 눌러 닫고 시작한다.
+    await toast.click();
+    await toast.waitFor({ state: 'hidden' });
+    const roleChips = page.getByRole('radiogroup', { name: '참여 권한' });
+    const useChips = page.getByRole('radiogroup', { name: '사용 가능 횟수' });
+    await roleChips.getByRole('radio', { name: '편집', exact: true }).click();
+    await useChips.getByRole('radio', { name: '1회', exact: true }).click();
+    await page.getByRole('button', { name: '초대 코드 만들기' }).click();
+    const made = page.getByRole('status').filter({ hasText: '초대 코드를 만들었습니다.' });
+    await made.waitFor();
+    const list = (await api(A, `/api/repos/${repo.id}/invites`, undefined, owner.json.token)).json.invites;
+    const fresh = list.find((i) => i.role === 'editor' && i.maxUses === 1);
+    t.must(!!fresh && fresh.expiresAt !== null, '고른 대로(편집 · 1회 · 기본 7일) 초대가 만들어졌다');
+    t.must((await made.textContent()).includes('편집 권한'), '만들었다는 토스트에 어떤 권한인지');
+    await page.getByText('방금 만듦').waitFor();
+    t.must((await page.getByText('방금 만듦').count()) === 1, '새로 만든 초대 줄만 「방금 만듦」');
+    // 토스트 버튼은 목록의 「링크 복사」와 이름이 겹치지 않는다 — 토스트 안에서 찾는다.
+    await made.getByRole('button', { name: '링크 바로 복사' }).click();
+    await page.waitForTimeout(500);
+    const freshClip = await page.evaluate(() => navigator.clipboard.readText());
+    t.must(freshClip === `${A}/join?code=${fresh.code}`, '토스트의 버튼으로 방금 만든 초대의 링크를 복사');
+    t.must((await made.count()) === 0, '버튼을 누르면 그 토스트는 닫힌다');
+    await page.reload();
+    await roleChips.getByRole('radio', { name: '편집', exact: true, checked: true }).waitFor();
+    await useChips.getByRole('radio', { name: '1회', exact: true, checked: true }).waitFor();
+    await page.getByText(/지난번에 만든 설정으로 시작합니다/).waitFor();
+    t.ok('다시 열면 마지막으로 만든 권한 · 횟수가 골라져 있고, 지난번 설정이라고 알린다');
     await ctx.close();
   }
 

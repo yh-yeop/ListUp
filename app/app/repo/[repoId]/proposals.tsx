@@ -12,6 +12,8 @@ import {
   Button,
   Caption,
   Card,
+  Chip,
+  ChipGroup,
   EmptyState,
   ErrorNotice,
   Loading,
@@ -24,7 +26,7 @@ import { RepoNav } from '../../../src/components/RepoNav';
 import { api } from '../../../src/api/client';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useMorePages, type Page } from '../../../src/lib/useMorePages';
-import { fontSize, radius, spacing, useTheme } from '../../../src/theme';
+import { spacing, useTheme } from '../../../src/theme';
 
 type Filter = 'open' | 'all';
 type Cursor = { before: number };
@@ -70,29 +72,16 @@ export default function ProposalsScreen() {
       <RepoNav repoId={repoId} openProposals={state.data?.repo.openProposalCount} />
 
       <Row style={{ justifyContent: 'space-between' }} wrap>
-        <Row gap={spacing.xs}>
-          {(['open', 'all'] as Filter[]).map((value) => {
-            const active = filter === value;
-            return (
-              <Pressable
-                key={value}
-                onPress={() => setFilter(value)}
-                accessibilityRole="radio"
-                aria-checked={active}
-                style={{
-                  paddingHorizontal: spacing.md,
-                  paddingVertical: spacing.sm - 2,
-                  borderRadius: radius.pill,
-                  backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
-                }}
-              >
-                <Body style={{ color: active ? colors.accent : colors.textMuted, fontSize: fontSize.sm }}>
-                  {value === 'open' ? '검토 중' : '전체'}
-                </Body>
-              </Pressable>
-            );
-          })}
-        </Row>
+        <ChipGroup accessibilityLabel="제안 필터">
+          {(['open', 'all'] as Filter[]).map((value) => (
+            <Chip
+              key={value}
+              label={value === 'open' ? '검토 중' : '전체'}
+              active={filter === value}
+              onPress={() => setFilter(value)}
+            />
+          ))}
+        </ChipGroup>
         <Button
           label="변경 제안 만들기"
           icon="add"

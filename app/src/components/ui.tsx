@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { isConnectionProblem } from '../lib/connection-error';
-import { CONTENT_MAX_WIDTH, fontSize, radius, spacing, useTheme } from '../theme';
+import { CONTENT_MAX_WIDTH, TOUCH_MIN, fontSize, radius, spacing, useTheme } from '../theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -206,6 +206,9 @@ export function Button({
           borderRadius: radius.md,
           paddingVertical: compact ? spacing.sm : spacing.md,
           paddingHorizontal: compact ? spacing.md : spacing.lg,
+          // compact 는 글자 · 좌우 여백만 작다. 높이까지 줄이면(약 33) 행 메뉴 · 초대 행처럼 폰에서
+          // 가장 자주 누르는 자리가 누르기 어려워진다. 일반 버튼은 원래 이 높이라 달라지지 않는다.
+          minHeight: TOUCH_MIN,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
@@ -253,14 +256,144 @@ export function IconButton({
       accessibilityLabel={label}
       // accessibilityState 는 react-native-web 이 읽지 않는다 — aria-* 는 웹·네이티브 모두 알아듣는다.
       aria-expanded={expanded}
-      hitSlop={8}
+      // 아이콘(20)은 그대로 두고 누르는 칸만 TOUCH_MIN 으로. hitSlop 은 뺐다 — 웹에서는 안 먹고,
+      // 나란히 놓인 아이콘 버튼끼리 겹친다. PasswordInput 의 paddingRight 48 = 오른쪽 여백 4 + 이 너비.
       style={({ pressed }) => ({
-        padding: spacing.sm,
+        minWidth: TOUCH_MIN,
+        minHeight: TOUCH_MIN,
+        alignItems: 'center',
+        justifyContent: 'center',
         borderRadius: radius.sm,
         opacity: pressed ? 0.6 : 1,
       })}
     >
       <Ionicons name={icon} size={20} color={tone === 'danger' ? colors.danger : colors.textMuted} />
+    </Pressable>
+  );
+}
+
+/**
+ * 알약 모양 선택 버튼 — 여럿 중 하나 고르기(radio)나 목록을 가르는 탭(tab). `ChipGroup` 안에 둔다.
+ * 누르는 칸은 TOUCH_MIN 이고 보이는 알약은 그보다 작다(약 30) — 알약까지 44 로 키우면 버튼과 구분이 안 된다.
+ * 칸이 실제 레이아웃 높이라(hitSlop 이 아니다) 줄바꿈돼도 이웃 칩과 겹치지 않는다.
+ */
+export function Chip({
+  label,
+  active,
+  onPress,
+  role = 'radio',
+  accessibilityLabel,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+  role?: 'radio' | 'tab';
+  /** 없으면 label. */
+  accessibilityLabel?: string;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole={role}
+      accessibilityLabel={accessibilityLabel ?? label}
+      // accessibilityState 는 react-native-web 이 읽지 않는다 — aria-* 로 준다. 역할에 맞는 것 하나만.
+      aria-checked={role === 'radio' ? active : undefined}
+      aria-selected={role === 'tab' ? active : undefined}
+      style={{ minHeight: TOUCH_MIN, justifyContent: 'center' }}
+    >
+      {({ pressed }) => (
+        <View
+          style={{
+            paddingHorizontal: spacing.md,
+            paddingVertical: spacing.sm - 2,
+            borderRadius: radius.pill,
+            backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
+            opacity: pressed ? 0.75 : 1,
+          }}
+        >
+          <Text
+            style={{
+              color: active ? colors.accent : colors.textMuted,
+              fontSize: fontSize.sm,
+              fontWeight: active ? '700' : '500',
+            }}
+          >
+            {label}
+          </Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+/** `Chip` 묶음 — 스크린리더가 한 묶음(라디오 묶음 · 탭 목록)으로 읽게 역할과 이름을 준다. 좁으면 줄바꿈된다. */
+export function ChipGroup({
+  children,
+  role = 'radiogroup',
+  accessibilityLabel,
+  style,
+}: {
+  children: ReactNode;
+  role?: 'radiogroup' | 'tablist';
+  /** 묶음 이름(예: "참여 권한"). 화면에 보이는 제목은 부르는 쪽이 따로 둔다. */
+  accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View
+      role={role}
+      aria-label={accessibilityLabel}
+      style={[{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.xs }, style]}
+    >
+      {children}
+    </View>
+  );
+}
+
+/**
+ * 설정 목록의 이동 행 — 왼쪽 이름, 오른쪽에 지금 값(있으면)과 화살표. 행 전체가 버튼이다.
+ * 여러 개를 이어 둘 때는 간격 없는 View 로 묶는다(행 높이가 이미 TOUCH_MIN 이라 간격을 더하면 성기다).
+ */
+export function NavRow({
+  label,
+  value,
+  onPress,
+  accessibilityLabel,
+}: {
+  label: string;
+  /** 오른쪽에 흐리게 보이는 지금 값. 길면 한 줄에서 잘린다. */
+  value?: string;
+  onPress: () => void;
+  /** 버튼 이름(예: "서버 목록 열기"). 없으면 label. */
+  accessibilityLabel?: string;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      style={({ pressed }) => ({
+        minHeight: TOUCH_MIN,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: spacing.md,
+        opacity: pressed ? 0.6 : 1,
+      })}
+    >
+      {/* 이름은 본문 색으로 — 가장 흐린 색이면 누를 수 있는 줄로 보이지 않는다. */}
+      <Text style={{ color: colors.text, fontSize: fontSize.md }}>{label}</Text>
+      {/* 좁은 폰에서는 값 쪽이 줄어든다(이름은 줄이지 않는다). */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 1 }}>
+        {value ? (
+          <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: fontSize.sm, flexShrink: 1 }}>
+            {value}
+          </Text>
+        ) : null}
+        <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
+      </View>
     </Pressable>
   );
 }

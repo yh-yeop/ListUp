@@ -82,7 +82,7 @@ export class TransferCancelled extends Error {
 }
 
 /**
- * 서버가 바뀌었거나 로그아웃해서 그만둔 전송의 signal. 사용자가 멈춘 것과 달리 그때까지 올린 파일도
+ * 서버가 바뀌었거나 로그아웃해서(또는 401 로 세션이 끊겨서) 그만둔 전송의 signal. 사용자가 멈춘 것과 달리 그때까지 올린 파일도
  * 반영하지 않는다 — 요청이 이제 다른 서버(또는 토큰 없이)로 가기 때문이다. abort(reason) 은 플랫폼마다
  * 지원이 달라(RN 의 AbortController) reason 대신 따로 적어 둔다.
  */
@@ -174,6 +174,7 @@ async function openSession(
   source: UploadSource,
   key: string | null,
   retry: RetryWindow,
+  signal?: AbortSignal,
 ): Promise<{ upload: UploadSession; resumed: boolean }> {
   const remembered = key ? await rememberedUpload(key) : null;
   if (key && remembered) {
@@ -186,13 +187,16 @@ async function openSession(
         }
         break;
       } catch (err) {
+        // 그만둔 전송(이 물음이 401 을 받아 세션이 끊긴 경우 포함)은 기억을 지우지 않는다 — 세션이 사라진
+        // 것이 아니라 로그인이 풀린 것이라, 다시 로그인하면 이어 갈 수 있다.
+        throwIfCancelled(signal);
         if (!isOffline(err)) break;
         await retry.wait();
       }
     }
     await forgetUpload(key);
   }
-  return { upload: await startSession(repoId, source, key, retry), resumed: false };
+  return { upload: await startSession(repoId, source, key, retry, signal), resumed: false };
 }
 
 /** 새 세션을 만들고 기억한다. 연결이 끊겨 있으면 창 안에서 다시. */
@@ -201,6 +205,7 @@ async function startSession(
   source: UploadSource,
   key: string | null,
   retry: RetryWindow,
+  signal?: AbortSignal,
 ): Promise<UploadSession> {
   for (;;) {
     try {
@@ -209,6 +214,8 @@ async function startSession(
       if (key) void rememberUpload(key, upload.id);
       return upload;
     } catch (err) {
+      // 그만둔 전송의 실패(401 등)는 파일의 실패가 아니다 — 멈춘 것으로 끝낸다.
+      throwIfCancelled(signal);
       if (!isOffline(err)) throw err;
       await retry.wait();
     }
@@ -241,7 +248,7 @@ export async function uploadInChunks(
   /** 세션을 서버에서 치우고 기억에서 지운다 — 멈춤·4xx·파일을 못 읽음. 끊김·5xx 는 남긴다. */
   let discard = false;
   try {
-    const opened = await openSession(repoId, source, key, retry);
+    const opened = await openSession(repoId, source, key, retry, signal);
     upload = opened.upload;
     let offset = upload.received;
     // 이어 간 세션의 첫 응답을 아직 못 받았다 — 이때 막히면 그 세션은 버린다.
@@ -305,7 +312,7 @@ export async function uploadInChunks(
           firstOfResumed = false;
           void api.cancelUpload(upload.id).catch(() => {});
           if (key) await forgetUpload(key);
-          upload = await startSession(repoId, source, key, retry);
+          upload = await startSession(repoId, source, key, retry, signal);
           offset = upload.received;
           onSent(offset, 'sending');
           continue;

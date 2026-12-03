@@ -93,6 +93,11 @@ users ──┬─< repo_members >─┬── repos ──┬─< repo_files >�
 - **내려받기** — 앱은 짧게 사는 다운로드 링크를 받아 브라우저(웹)·다운로드 작업(네이티브)에 넘깁니다.
   파일 전체를 메모리에 올리지 않고, 이어받기(`Range`)도 됩니다. 폴더는 같은 링크로 zip 을 흘려보냅니다
   (`yazl`, 압축 없이 담기, 미리 계산한 `Content-Length`, ZIP64).
+- **응답 압축** — 서버가 API 의 JSON 과 웹 번들 정적 파일(js·html·css·ttf)을 gzip 으로 보냅니다
+  (`server/src/lib/compress.ts`, `node:zlib` 만 — Tailscale Funnel·LAN 직접 접속·PC 앱 서버는 대신 압축해 주는
+  것이 없습니다). `Accept-Encoding: gzip` 이 있는 200 응답이고 1KB 이상일 때만 하며, 파일 내려받기(raw·링크·zip)와
+  `Range`·HEAD·304 는 건드리지 않습니다 — 내려받기는 `Content-Length`·ETag·이어받기를 원본 바이트로 약속합니다.
+  CORS 사전 요청은 10분 기억시킵니다(`Access-Control-Max-Age: 600`).
 
 ---
 
@@ -234,7 +239,7 @@ app/
    ├─ lib/save-folder.ts      안드로이드에서 받은 파일을 둘 폴더(한 번 고르고 기억)
    ├─ lib/transfer.ts         나눠 올리기(진행률·이어 보내기·끊기면 5분 다시 시도)와 여러 파일 커밋
    ├─ lib/upload-sessions.ts  끊긴 올리기 세션을 기기에 기억(AsyncStorage listup.uploadSessions) — 다시 올리면 이어 감
-   ├─ lib/transfer-store.ts   진행 중인 전송(진행률·멈추기)을 화면 밖에 — runTransfer, 저장소당 올리기 하나, 서버 전환·로그아웃 때 그만둠
+   ├─ lib/transfer-store.ts   진행 중인 전송(진행률·멈추기)을 화면 밖에 — runTransfer, 저장소당 올리기 하나, 서버 전환·로그아웃·401 때 그만둠, 값 하나만 구독하는 훅
    ├─ lib/invite-link.ts      초대 링크 만들기, 로그인 뒤까지 들고 가는 초대 코드
    ├─ lib/dialogs.ts          웹/네이티브 확인 대화상자
    ├─ lib/desktop.ts          PC 앱이 창에 넣어 준 window.listupDesktop 읽기
@@ -247,7 +252,9 @@ app/
    ├─ lib/search.ts           저장소 안 파일 이름 검색(낱말 모두 포함, 대소문자·NFC 무시, 파일 이름 일치 먼저), 저장소 찾기 다시 내보내기
    ├─ lib/toast.ts            화면 밖에 두는 토스트 상태(notify 가 넣고 ToastHost 가 그림)
    ├─ lib/file-sort.ts        파일 목록 정렬 기준을 기기에 기억(AsyncStorage listup.fileSort) — 순수 정렬은 pure/file-sort
+   ├─ lib/invite-prefs.ts     초대 만들기에서 마지막으로 만든 권한 · 기간 · 횟수를 기기에 기억(AsyncStorage listup.invitePrefs, 서버 · 저장소 공통) — 읽기 전에는 만들기를 잠금
    ├─ lib/shortcuts.ts        웹·PC 앱 키보드 단축키 훅 — 보이는 화면만 keydown 을 받고, 처리한 키만 기본 동작을 막음
+   ├─ lib/file-drop.ts        웹·PC 앱 끌어다 놓기·붙여넣기 훅 — 보이는 화면만 파일 끌기를 받아 UploadSource 로 모음(폴더는 재귀로). 네이티브에서는 아무 일도 안 함
    ├─ lib/account-notice.ts   로그인·가입·재설정 결과를 다음 화면에 넘기는 안내 한 건(찾은 아이디, 끊긴 이유, 복구 코드 권유)
    ├─ lib/connection-error.ts 서버에 닿지 못한 오류 문장 — ErrorNotice 가 알아보고 「연결 문제 해결」 버튼을 붙임
    ├─ lib/useAsync.ts         화면 데이터 불러오기 훅 — 늦게 온 이전 요청 결과는 버림, 당겨서 새로고침(연결 문제로 실패하면 목록을 지키고 토스트)
@@ -262,14 +269,20 @@ app/
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search
+   │  ├─ file-search.ts       저장소 파일 찾기(이름 일치 먼저, 그 안은 경로순 — ko Collator 하나를 재사용, 접은 경로는 목록마다 한 번) ← search
    │  ├─ telemetry.ts         실행 기록 — 기기 분류·OS 이름·실행 통계(로딩 5초·백그라운드 제외)·CSV 줄·남은 임시 기록 판정(crashed) ← telemetry
    │  ├─ events.ts            활동 기록 한 줄을 문장으로(모르는 종류는 "알 수 없는 활동") ← repo/[repoId]/activity
    │  ├─ bulk-move.ts         여러 파일 옮기기를 커밋 하나로(새 경로=같은 blobHash + 옛 경로 삭제), 옮길 폴더 이름 겹침이면 안 옮김, 방금 한 커밋 되돌리기(blobHash↔expect) ← repo/[repoId]/index
    │  ├─ file-sort.ts         이름(ko Collator)·크기·최근 정렬, 같은 값은 이름순, 폴더는 크기·이름만 ← file-sort
+   │  ├─ invite-prefs.ts      초대 선택지(권한 · 기간 · 횟수)와 기억한 값 읽기 — 지금 선택지에 없는 값 · 빠진 키는 그 항목만 기본값(열람 · 7일 · 무제한) ← invite-prefs
    │  ├─ shortcuts.ts         키 → 동작(글 쓰는 칸에서는 Esc 만, Ctrl·⌘ 은 건드리지 않음), 도움말의 단축키 목록 ← shortcuts
+   │  ├─ drop-plan.ts         놓인 것 가르기(낱개 파일 / 폴더 하나 / 빈 것 / 섞임), 파일 끌기 판별, 붙여넣은 그림 이름 ← file-drop
    │  ├─ refresh-failure.ts   새로고침이 실패했을 때 받아 둔 목록을 지킬지(연결 문제·5xx 는 지킴, 403·404 는 오류로) ← useAsync
    │  ├─ troubleshoot.ts      닿지 않은 이유·주소 모양(이 기기·공유기 안·빠른 터널·https 의 http)별 확인 목록 ← troubleshoot
-   │  └─ server-url.ts        일부만 적은 서버 주소(192.168.0.10, 이름만)를 확인해 볼 후보로(serverUrlCandidates) ← state/servers
+   │  ├─ request-retry.ts     조회(GET) 자동 재시도 판정 — 연결 실패·502/503/504 만, 두 번(400ms·1.2초)까지, 시간 초과·바꾸는 요청은 안 함 ← api/client
+   │  ├─ staged-changes.ts    제안에 담은 변경 합치기 — 같은 경로(normalizePath 기준)를 다시 담으면 그 자리에서 교체, 경로가 같은 줄·이미 담긴 경로 찾기 ← repo/[repoId]/new-proposal
+   │  ├─ transfer-throttle.ts 전송 진행 보고 솎기 — 보낸 바이트만 달라진 보고는 100ms 에 한 번, 단계·파일이 넘어가면 바로 ← transfer-store
+   │  └─ server-url.ts        일부만 적은 서버 주소(192.168.0.10, 이름만)를 확인해 볼 후보로(serverUrlCandidates), 앞에서부터 처음 닿은 후보 고르기(firstReachable) ← state/servers
    ├─ components/             공용 UI + 저장소 탭 네비게이션 + 제안 상태 배지
    │  ├─ RecoveryCodesCard.tsx 내 정보의 복구 코드 — 남은 수, 비밀번호 확인 후 새로 만들기, 원문은 한 번만
    │  ├─ AccountNoticeCard.tsx 저장소 목록 맨 위 계정 안내(찾은 아이디·남은 코드, 가입 직후 복구 코드 권유)

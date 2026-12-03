@@ -1,7 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import {
   Body,
   Button,
@@ -10,8 +9,8 @@ import {
   ErrorNotice,
   Field,
   Input,
+  NavRow,
   PasswordInput,
-  Row,
   Screen,
   Subtitle,
   Title,
@@ -32,7 +31,6 @@ import { fontSize, spacing, useTheme } from '../src/theme';
 
 export default function SettingsScreen() {
   const { user, updateProfile, logout, logoutOthers, changePassword, activeServer } = useAuth();
-  const { colors } = useTheme();
   const telemetry = useTelemetryConsent();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -241,82 +239,37 @@ export default function SettingsScreen() {
       <SectionLabel>이 기기 · 앱</SectionLabel>
 
       <Card style={{ gap: spacing.md }}>
-        <Pressable
-          onPress={openServerList}
-          accessibilityRole="button"
-          accessibilityLabel="서버 목록 열기"
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-        >
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Caption>서버</Caption>
-            <Row gap={spacing.xs} style={{ flexShrink: 1 }}>
-              <Caption numberOfLines={1} style={{ flexShrink: 1 }}>
-                {activeServer ? serverTitle(activeServer) : ''}
-              </Caption>
-              <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
-            </Row>
-          </Row>
-        </Pressable>
+        {/* 이동 행끼리는 간격 없이 묶는다 — 행 높이가 이미 누르는 칸(44)이라 카드의 gap 까지 더하면 성기다. */}
+        <View>
+          <NavRow
+            label="서버"
+            value={activeServer ? serverTitle(activeServer) : undefined}
+            onPress={openServerList}
+            accessibilityLabel="서버 목록 열기"
+          />
 
-        {hostSupported() ? (
-          <Pressable
-            onPress={() => router.push('/host')}
-            accessibilityRole="button"
-            accessibilityLabel="이 PC 서버 관리"
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-          >
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Caption>이 PC 에서 서버 열기</Caption>
-              <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
-            </Row>
-          </Pressable>
-        ) : null}
+          {hostSupported() ? (
+            <NavRow label="이 PC 에서 서버 열기" onPress={() => router.push('/host')} accessibilityLabel="이 PC 서버 관리" />
+          ) : null}
 
-        {saveFolderSupported ? (
-          <Pressable
-            onPress={() => void changeSaveFolder()}
-            accessibilityRole="button"
-            accessibilityLabel="받은 파일 저장 폴더 바꾸기"
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-          >
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Caption>받은 파일 저장 폴더</Caption>
-              <Row gap={spacing.xs} style={{ flexShrink: 1 }}>
-                <Caption numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {saveFolder ?? '처음 받을 때 고름'}
-                </Caption>
-                <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
-              </Row>
-            </Row>
-          </Pressable>
-        ) : null}
+          {saveFolderSupported ? (
+            <NavRow
+              label="받은 파일 저장 폴더"
+              value={saveFolder ?? '처음 받을 때 고름'}
+              onPress={() => void changeSaveFolder()}
+              accessibilityLabel="받은 파일 저장 폴더 바꾸기"
+            />
+          ) : null}
 
-        <Pressable
-          onPress={() => router.push('/help')}
-          accessibilityRole="button"
-          accessibilityLabel="사용법 보기"
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-        >
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Caption>사용법·문제 해결</Caption>
-            <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
-          </Row>
-        </Pressable>
+          <NavRow label="사용법·문제 해결" onPress={() => router.push('/help')} accessibilityLabel="사용법 보기" />
 
-        <Pressable
-          onPress={() => router.push('/telemetry')}
-          accessibilityRole="button"
-          accessibilityLabel="실행 기록 설정 열기"
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-        >
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Caption>실행 기록</Caption>
-            <Row gap={spacing.xs}>
-              <Caption>{telemetry.ready ? (telemetry.consent === 'granted' ? '켜짐' : '꺼짐') : ''}</Caption>
-              <Ionicons name="chevron-forward" size={14} color={colors.textFaint} />
-            </Row>
-          </Row>
-        </Pressable>
+          <NavRow
+            label="실행 기록"
+            value={telemetry.ready ? (telemetry.consent === 'granted' ? '켜짐' : '꺼짐') : undefined}
+            onPress={() => router.push('/telemetry')}
+            accessibilityLabel="실행 기록 설정 열기"
+          />
+        </View>
 
         {/* 버전·업데이트, 그리고 AGPL-3.0 §13 의 소스 코드 링크 — 장식이 아니라 라이선스 조건이다. */}
         <AppVersion />

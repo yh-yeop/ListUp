@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { serverUrlCandidates } from '../src/lib/pure/server-url';
+import { firstReachable, serverUrlCandidates } from '../src/lib/pure/server-url';
 
 describe('serverUrlCandidates', () => {
   it('http(s):// 를 적었으면 그것만', () => {
@@ -30,5 +30,32 @@ describe('serverUrlCandidates', () => {
     assert.deepEqual(serverUrlCandidates(''), []);
     assert.deepEqual(serverUrlCandidates('우리 집 서버'), []);
     assert.deepEqual(serverUrlCandidates('ftp://x'), []);
+  });
+});
+
+describe('firstReachable', () => {
+  const never = <T,>() => new Promise<T>(() => {});
+  const later = <T,>(value: T, ms: number) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+  const hit = (value: string) => value === 'ok';
+
+  it('앞 후보가 닿으면 느린 뒤 후보를 기다리지 않는다 (전부 기다리면 끝나지 않는다)', async () => {
+    const found = await firstReachable([Promise.resolve('ok'), never<string>(), never<string>()], hit);
+    assert.deepEqual(found, { index: 0, value: 'ok' });
+  });
+
+  it('앞 후보가 안 닿으면 그다음 닿은 후보 — 그 뒤 후보는 기다리지 않는다', async () => {
+    const found = await firstReachable([Promise.resolve('no'), later('ok', 5), never<string>()], hit);
+    assert.deepEqual(found, { index: 1, value: 'ok' });
+  });
+
+  it('뒤 후보가 먼저 닿아도 앞 후보가 나중에 닿으면 앞 후보', async () => {
+    const found = await firstReachable([later('ok', 20), Promise.resolve('ok')], hit);
+    assert.deepEqual(found, { index: 0, value: 'ok' });
+  });
+
+  it('모두 안 닿으면 null, 실패한 확인은 안 닿은 것으로', async () => {
+    assert.equal(await firstReachable([Promise.resolve('no'), later('no', 5)], hit), null);
+    assert.deepEqual(await firstReachable([Promise.reject(new Error('x')), Promise.resolve('ok')], hit), { index: 1, value: 'ok' });
+    assert.equal(await firstReachable([], hit), null);
   });
 });

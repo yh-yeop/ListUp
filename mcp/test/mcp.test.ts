@@ -10,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { API_VERSION, type HealthResponse } from '@listup/shared';
-import { createHarness, createInvite, createRepo, join, signup, uploadFile, type Harness, type Session } from '../../server/test/helpers.ts';
+import { auth, createHarness, createInvite, createRepo, join, signup, uploadFile, type Harness, type Session } from '../../server/test/helpers.ts';
 import { ListUpClient, normalizeBaseUrl, type ClientOptions } from '../src/client.ts';
 import { checkServer, readConfig } from '../src/config.ts';
 import { createMcpServer, decodeText } from '../src/tools.ts';
@@ -22,14 +22,16 @@ const READ_TOOLS = [
   'list_repos',
   'get_repo',
   'list_files',
+  'find_files',
   'read_file',
   'list_history',
   'list_file_versions',
+  'list_trash',
   'list_proposals',
   'get_proposal',
   'list_my_proposals',
 ];
-const WRITE_TOOLS = ['download_file', 'propose_changes', 'add_comment'];
+const WRITE_TOOLS = ['download_file', 'download_folder', 'propose_changes', 'add_comment'];
 
 let h: Harness;
 let baseUrl: string;
@@ -296,6 +298,117 @@ describe('열람자 계정으로', () => {
     await fails(client, 'download_file', { repoId, path: '없음.txt', localPath: missing }, /HTTP 404/);
     assert.equal(fs.existsSync(missing), false);
     assert.deepEqual(fs.readdirSync(path.join(tmp, 'down')), ['회의록.md']);
+  });
+
+  // 아래 셋은 저장소를 따로 만들어 쓴다 — 파일을 더하고 지우므로 위 사례들의 파일 수·이력 수를 건드리지 않게.
+  describe('휴지통·이름 찾기·폴더 내려받기', () => {
+    let extra: string;
+
+    before(async () => {
+      extra = await createRepo(h.app, owner, '자료실');
+      for (const [name, content] of [
+        ['사진/여행/Beach.JPG', 'jpg-1'],
+        ['사진/여행/산.jpg', 'jpg-2'],
+        ['사진/메모.txt', '사진 메모'],
+        ['보고서.txt', '보고서 내용'],
+        ['지울 것.txt', '지워질 내용'],
+      ]) {
+        assert.equal((await uploadFile(h.app, owner, extra, name, content)).statusCode, 201);
+      }
+      const removed = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/repos/${extra}/files?path=${encodeURIComponent('지울 것.txt')}`,
+        headers: auth(owner),
+      });
+      assert.equal(removed.statusCode, 200);
+      const invite = await createInvite(h.app, owner, extra, { role: 'viewer' });
+      assert.equal((await join(h.app, viewer, invite.code)).statusCode, 200);
+    });
+
+    test('list_trash — 지운 파일의 blobHash 로 되살리기를 제안할 수 있다', async () => {
+      const client = await connect();
+      const trash = await ok(client, 'list_trash', { repoId: extra });
+      assert.equal(trash.total, 1);
+      assert.equal(trash.truncated, false);
+      const [entry] = trash.entries;
+      assert.equal(entry.path, '지울 것.txt');
+      assert.match(entry.blobHash, /^[0-9a-f]{64}$/);
+      assert.match(entry.deletedAt, /^\d{4}-\d\d-\d\dT/);
+
+      // 지우기 바로 전 시점으로 내용을 읽고, 그 blobHash 로 되살리자고 제안한다.
+      const old = await call(client, 'read_file', { repoId: extra, path: entry.path, snapshotId: entry.beforeSnapshotId });
+      assert.equal(text(old, 1), '지워질 내용');
+      const { proposal } = await ok(client, 'propose_changes', {
+        repoId: extra,
+        title: '되살리기',
+        changes: [{ path: entry.path, blobHash: entry.blobHash }],
+      });
+      assert.deepEqual(proposal.changes.map((c: { path: string; op: string }) => [c.path, c.op]), [['지울 것.txt', 'add']]);
+
+      assert.equal((await ok(client, 'list_trash', { repoId: repoId })).total, 0);
+      // 멤버가 아닌 저장소는 서버가 막는다.
+      const other = await createRepo(h.app, owner, '남의 것');
+      await fails(client, 'list_trash', { repoId: other }, /HTTP 404/);
+    });
+
+    test('휴지통이 없는 서버(수준 3 미만)에서는 그렇다고 알린다', async () => {
+      const client = await connect({}, { apiLevel: 2 });
+      await fails(client, 'list_trash', { repoId: extra }, /1\.5\.0 이상/);
+    });
+
+    test('find_files — 하위 폴더까지, 대소문자 무시, limit 만큼만', async () => {
+      const client = await connect();
+      const paths = (r: { files: { path: string }[] }) => r.files.map((f) => f.path).sort();
+
+      const jpg = await ok(client, 'find_files', { repoId: extra, query: '.jpg' });
+      assert.deepEqual(paths(jpg), ['사진/여행/Beach.JPG', '사진/여행/산.jpg']);
+      assert.equal(jpg.total, 2);
+      assert.equal(jpg.truncated, false);
+      assert.equal(jpg.searchedSubfolders, true);
+
+      // 폴더 이름(경로)으로도 걸린다. limit 을 넘으면 전체 수와 함께 잘렸다고 알린다.
+      const cut = await ok(client, 'find_files', { repoId: extra, query: '사진', limit: 2 });
+      assert.equal(cut.files.length, 2);
+      assert.equal(cut.total, 3);
+      assert.equal(cut.truncated, true);
+
+      // 폴더를 주면 그 아래에서만.
+      assert.deepEqual(paths(await ok(client, 'find_files', { repoId: extra, query: 'txt', path: '사진' })), ['사진/메모.txt']);
+      // 지운 파일은 지금 시점에는 없다.
+      assert.equal((await ok(client, 'find_files', { repoId: extra, query: '지울' })).total, 0);
+      await fails(client, 'find_files', { repoId: extra, query: '   ' }, /query/);
+    });
+
+    test('download_folder — zip 으로 저장, overwrite 없이는 덮어쓰지 않는다', async () => {
+      const client = await connect();
+      const target = path.join(tmp, 'zip', '여행.zip');
+      const saved = await ok(client, 'download_folder', { repoId: extra, path: '사진/여행', localPath: target });
+      assert.equal(saved.saved, target);
+      const zip = fs.readFileSync(target);
+      assert.equal(saved.size, zip.length);
+      assert.equal(zip.subarray(0, 2).toString('latin1'), 'PK');
+      // 서버는 압축하지 않고 담기만 하므로 이름과 내용이 그대로 보인다. 맨 위 폴더는 그 폴더 이름.
+      assert.ok(zip.includes(Buffer.from('여행/Beach.JPG', 'utf8')));
+      assert.ok(zip.includes(Buffer.from('jpg-2')));
+      assert.ok(!zip.includes(Buffer.from('사진 메모')), '폴더 밖 파일이 들어갔다');
+
+      fs.writeFileSync(target, '내 파일');
+      await fails(client, 'download_folder', { repoId: extra, path: '사진/여행', localPath: target }, /이미 있는 파일/);
+      assert.equal(fs.readFileSync(target, 'utf8'), '내 파일');
+      // path 를 빼면 저장소 전체.
+      const whole = await ok(client, 'download_folder', { repoId: extra, localPath: target, overwrite: true });
+      const all = fs.readFileSync(target);
+      assert.equal(whole.size, all.length);
+      assert.ok(all.includes(Buffer.from('자료실/보고서.txt', 'utf8')));
+      assert.ok(all.includes(Buffer.from('사진 메모')));
+
+      await fails(client, 'download_folder', { repoId: extra, localPath: 'rel/x.zip' }, /절대 경로/);
+      // 파일이 없는 폴더는 서버가 404 — 미리 잡아 둔 자리도 남기지 않는다.
+      const missing = path.join(tmp, 'zip', '없음.zip');
+      await fails(client, 'download_folder', { repoId: extra, path: '없는 폴더', localPath: missing }, /그 폴더에 파일이 없습니다.*HTTP 404/);
+      assert.equal(fs.existsSync(missing), false);
+      assert.deepEqual(fs.readdirSync(path.join(tmp, 'zip')), ['여행.zip']);
+    });
   });
 });
 

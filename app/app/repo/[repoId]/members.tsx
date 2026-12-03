@@ -101,7 +101,10 @@ export default function MembersScreen() {
     setBusy({ userId: member.userId, action: 'role' });
     try {
       await api.setMemberRole(repoId, member.userId, next);
-      state.refresh();
+      notifySuccess(`${member.displayName} 님을 ${ROLE_LABEL[next]} 권한으로 바꿨습니다.`);
+      // 새 목록이 올 때까지 잠가 둔다 — 먼저 풀면 옛 권한 그대로인 줄의 버튼(「편집 권한 주기」)이 잠깐 되살아나
+      // 한 번 더 누를 수 있다.
+      await state.refresh();
     } catch (err) {
       notifyError(err instanceof ApiError ? err.message : '권한을 바꾸지 못했습니다.');
     } finally {
@@ -123,8 +126,9 @@ export default function MembersScreen() {
     setBusy({ userId: member.userId, action: 'transfer' });
     try {
       await api.transferOwnership(repoId, member.userId);
-      state.refresh();
       notifySuccess(`${member.displayName} 님이 새 소유자가 되었습니다.`);
+      // 새 목록이 오면 나는 소유자가 아니라 이 버튼들이 사라진다 — 그때까지 잠가 둔다.
+      await state.refresh();
     } catch (err) {
       notifyError(err instanceof ApiError ? err.message : '소유권을 넘기지 못했습니다.');
     } finally {
@@ -145,7 +149,9 @@ export default function MembersScreen() {
     setBusy({ userId: member.userId, action: 'remove' });
     try {
       await api.removeMember(repoId, member.userId);
-      state.refresh();
+      notifySuccess(`${member.displayName} 님을 내보냈습니다.`);
+      // 내보낸 사람의 줄이 사라질 때까지 잠가 둔다 — 그 줄의 버튼을 다시 누르면 없는 멤버라 오류가 난다.
+      await state.refresh();
     } catch (err) {
       notifyError(err instanceof ApiError ? err.message : '내보내지 못했습니다.');
     } finally {

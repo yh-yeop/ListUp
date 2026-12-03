@@ -9,6 +9,8 @@ import {
   Button,
   Caption,
   Card,
+  Chip,
+  ChipGroup,
   Divider,
   EmptyState,
   ErrorNotice,
@@ -25,8 +27,8 @@ import { localFolderSupported, pickLocalFolder, type LocalEntry, type LocalFolde
 import { OFFLINE_HINT, describeCommitFailure } from '../../../src/lib/pure/transfer-report';
 import { checkUploadPlan, describeUploadCheck } from '../../../src/lib/pure/upload-check';
 import { CommitFailed, committingProgress, isAbandoned, uploadAndCommit, uploadMany } from '../../../src/lib/transfer';
-import { TransferBusy, runTransfer, useTransfers } from '../../../src/lib/transfer-store';
-import { fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
+import { TransferBusy, runTransfer, useTransferBusy } from '../../../src/lib/transfer-store';
+import { fontSize, monoFont, spacing, useTheme } from '../../../src/theme';
 
 type Tab = 'repoOnly' | 'localOnly' | 'both';
 
@@ -52,8 +54,9 @@ export default function CompareScreen() {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 받기·올리기는 전송 스토어가 맡고 진행 카드는 루트의 TransferHost 가 그린다. 이 저장소에 전송이 있으면 막는다.
-  const transfers = useTransfers(repoId);
-  const busy = scanning || transfers.jobs.length > 0;
+  // 값 하나만 구독 — 진행률 이벤트마다 비교 화면이 다시 그려지지 않게.
+  const transferBusy = useTransferBusy(repoId);
+  const busy = scanning || transferBusy;
   // 전송은 이 화면이 사라져도 끝까지 간다. 끝난 뒤의 이동·다시 견주기(setState)는 화면이 남아 있을 때만 —
   // navigation.isFocused() 는 사라진 화면에서 믿을 수 없어 마운트 여부를 따로 적는다. 토스트는 늘 띄운다.
   const mountedRef = useRef(true);
@@ -448,15 +451,16 @@ export default function CompareScreen() {
 
       {comparison && counts ? (
         <>
-          <Row gap={spacing.xs} wrap>
-            <TabChip label={`저장소에만 ${counts.repoOnly}`} active={tab === 'repoOnly'} onPress={() => setTab('repoOnly')} />
-            <TabChip label={`내 폴더에만 ${counts.localOnly}`} active={tab === 'localOnly'} onPress={() => setTab('localOnly')} />
-            <TabChip
+          <ChipGroup role="tablist" accessibilityLabel="비교 결과">
+            <Chip role="tab" label={`저장소에만 ${counts.repoOnly}`} active={tab === 'repoOnly'} onPress={() => setTab('repoOnly')} />
+            <Chip role="tab" label={`내 폴더에만 ${counts.localOnly}`} active={tab === 'localOnly'} onPress={() => setTab('localOnly')} />
+            <Chip
+              role="tab"
               label={`둘 다 ${counts.both}${sizeDiffers ? ` (크기 다름 ${sizeDiffers})` : ''}`}
               active={tab === 'both'}
               onPress={() => setTab('both')}
             />
-          </Row>
+          </ChipGroup>
           {byName && comparison.groupedNames > 0 ? (
             <Caption>같은 이름이 여러 곳에 있는 {comparison.groupedNames}개는 "둘 다"에 한데 묶었습니다.</Caption>
           ) : null}
@@ -578,24 +582,4 @@ function describeMatch(repo: RepoFile[], local: LocalEntry[], byName: boolean, s
     parts.push(`크기 다름 — 저장소 ${repo.map((file) => formatBytes(file.size)).join(', ')} · 내 폴더 ${local.map((entry) => formatBytes(entry.size)).join(', ')}`);
   }
   return parts.join('\n');
-}
-
-function TabChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="tab"
-      aria-selected={active}
-      accessibilityLabel={label}
-      style={{
-        paddingVertical: spacing.xs + 2,
-        paddingHorizontal: spacing.md,
-        borderRadius: radius.pill,
-        backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
-      }}
-    >
-      <Text style={{ color: active ? colors.accent : colors.textMuted, fontSize: fontSize.sm, fontWeight: '600' }}>{label}</Text>
-    </Pressable>
-  );
 }

@@ -229,5 +229,38 @@ export default async function run(t, env) {
   await page.getByText('되돌렸습니다.').waitFor();
   const inner = (await api(A, `/api/repos/${repo.id}/files?path=${encodeURIComponent('폴더')}`, undefined, owner.token)).json.tree.files.map((f) => f.name).sort();
   t.must(inner.join(',') === 'b.txt,안쪽.txt', `폴더 지우기 되돌리기 → 안의 파일이 그대로 (${inner.join(',')})`);
+
+  // ── 끌어다 놓기로 올리기 (lib/file-drop.ts) ──────────────────
+  // 탐색기에서 끄는 것은 흉내 낼 수 없어 DataTransfer 를 만들어 이벤트를 보낸다 — 이렇게 만든 항목은 webkitGetAsEntry 가
+  // null 이라 "파일로만 받기" 경로를 탄다(폴더를 놓는 경로는 여기서 못 덮는다 → app/test/drop-plan.test.ts).
+  await page.goto(`${A}/repo/${repo.id}?path=${encodeURIComponent('폴더')}`);
+  await page.getByRole('button', { name: '안쪽.txt 내려받기' }).first().waitFor();
+  const hint = page.getByText('여기에 놓아 올리기');
+  await page.evaluate(() => {
+    const text = new DataTransfer();
+    text.setData('text/plain', '글자');
+    document.body.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: text }));
+  });
+  await page.waitForTimeout(200);
+  t.must((await hint.count()) === 0, '글자를 끄는 것은 건드리지 않는다 (놓을 자리 표시 없음)');
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['놓은 내용'], '놓은파일.txt', { type: 'text/plain' }));
+    window.__dropData = data;
+    document.body.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: data }));
+  });
+  await hint.waitFor();
+  await page.getByText("'폴더' 폴더에 올립니다.").waitFor();
+  t.ok('파일을 창 위로 끌면 어디에 올라가는지 보인다');
+  const prevented = await page.evaluate(() => {
+    const event = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__dropData });
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  t.must(prevented, '놓기의 기본 동작(브라우저가 그 파일을 여는 것)을 막는다');
+  await hint.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '놓은파일.txt 내려받기' }).first().waitFor();
+  const dropped = await fetch(`${A}/api/repos/${repo.id}/raw?path=${encodeURIComponent('폴더/놓은파일.txt')}`, { headers: auth });
+  t.must((await dropped.text()) === '놓은 내용', '파일을 놓으면 지금 보고 있는 폴더에 올라간다');
   await ctx.close();
 }

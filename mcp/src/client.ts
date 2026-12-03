@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import {
   UPLOAD_CHUNK_BYTES,
+  type DownloadLink,
   type FileVersion,
   type HealthResponse,
   type MyProposal,
@@ -9,6 +10,7 @@ import {
   type ProposalStatus,
   type RepoSummary,
   type Snapshot,
+  type TrashEntry,
   type TreeListing,
   type UploadSession,
   type UploadedBlob,
@@ -212,6 +214,31 @@ export class ListUpClient {
   /** 파일 전체를 스트림으로 받는다. */
   async openRaw(source: FileSource): Promise<Response> {
     return this.send('GET', this.rawPath(source));
+  }
+
+  /** 휴지통 — 지워서 지금 없는 파일, 최근 것부터 (서버 수준 3+). */
+  async trash(repoId: string): Promise<TrashEntry[]> {
+    return (await this.json<{ entries: TrashEntry[] }>('GET', `/repos/${enc(repoId)}/trash`)).entries;
+  }
+
+  /**
+   * 폴더(빈 경로면 저장소 전체)를 zip 스트림으로 받는다. 서버에 zip 을 바로 주는 경로는 없고, 짧게 사는
+   * 다운로드 링크를 받아 그것을 연다.
+   *
+   * 링크(`/api/dl?t=…`)는 서버 주소 바로 뒤에 붙는 경로라 `send`(늘 `/api` 를 앞에 붙인다)를 쓰지 않는다.
+   * 서명된 토큰이 곧 권한이므로 로그인 헤더도 붙이지 않는다 — 브라우저가 받는 것과 같은 요청이다.
+   */
+  async openArchive(repoId: string, opts: { path?: string; snapshotId?: string } = {}): Promise<Response> {
+    const link = await this.json<DownloadLink>('POST', `/repos/${enc(repoId)}/download-link`, {
+      path: opts.path ?? '',
+      snapshot: opts.snapshotId,
+      archive: true,
+    });
+    // 서버가 준 값을 그대로 붙이므로, 다른 호스트로 새지 않게 경로 꼴만 받는다(`//host` 도 막는다).
+    if (!/^\/(?!\/)/.test(link.url)) throw new Error('서버가 준 다운로드 링크가 올바르지 않습니다.');
+    const res = await fetch(`${this.baseUrl}${link.url}`);
+    if (!res.ok) throw await toError(res);
+    return res;
   }
 
   // ---------------------------------------------------------------------------

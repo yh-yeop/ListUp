@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { MAX_FILE_SIZE } from '@listup/shared';
 import { CONNECTION_FAILED, NO_RESPONSE } from '../lib/connection-error';
 import { recordCaughtError } from '../lib/telemetry';
+import { retryDelayMs, shouldRetryRequest } from '../lib/pure/request-retry';
 import type {
   ApiErrorBody,
   ApiErrorCode,
@@ -101,10 +102,12 @@ export function setApiTarget(url: string | null, token: string | null): void {
 export interface ApiTargetChange {
   serverChanged: boolean;
   token: string | null;
+  /** 서버가 토큰을 거절해(401) 세션이 끊긴 것이면 'unauthorized'. setApiTarget 으로 바꾼 것에는 없다. */
+  reason?: 'unauthorized';
 }
 
 /**
- * setApiTarget 이 불릴 때마다 알림을 받는다. 화면 밖에서 이어지는 전송(lib/transfer-store.ts)이 서버가 바뀌거나
+ * setApiTarget 이 불릴 때와 401 로 세션이 끊길 때(dropSession) 알림을 받는다. 화면 밖에서 이어지는 전송(lib/transfer-store.ts)이 서버가 바뀌거나
  * 로그아웃하면 그만두는 데 쓴다 — 안 그러면 옛 서버의 업로드 id 로 새 서버에 커밋을 보낸다. 해지 함수를 돌려준다.
  */
 export function onApiTargetChange(listener: (change: ApiTargetChange) => void): () => void {
@@ -134,7 +137,10 @@ export interface ServerLimits {
 export async function getServerLimits(): Promise<ServerLimits> {
   if (serverLimitsCache !== null) return serverLimitsCache;
   try {
-    const health = await request<{ maxUploadBytes?: unknown; maxRepoBytes?: unknown; apiLevel?: unknown }>('/api/health');
+    // 올리기 직전에 묻는다 — 닿지 않으면 기본값으로 가면 되므로 다시 보내며 기다리지 않는다.
+    const health = await request<{ maxUploadBytes?: unknown; maxRepoBytes?: unknown; apiLevel?: unknown }>('/api/health', {
+      retry: false,
+    });
     if (typeof health.maxUploadBytes === 'number' && health.maxUploadBytes > 0) {
       const limits: ServerLimits = {
         maxUploadBytes: health.maxUploadBytes,
@@ -195,6 +201,23 @@ export function setUnauthorizedHandler(handler: ((token: string) => void) | null
   onUnauthorized = handler;
 }
 
+/**
+ * 서버가 토큰을 거절했다(401) — 세션을 지우고 알린다. request 와 sendBytes 가 함께 쓴다.
+ *
+ * 판정은 "그 요청에 쓴 서버와 토큰" 기준이다. 요청이 돌아오는 사이 새로 로그인했거나 다른 서버로 옮겼다면
+ * 늦게 온 401 이 지금 세션을 지우면 안 된다.
+ *
+ * 전송 스토어(onApiTargetChange)에 먼저 알린다. 예전에는 토큰만 지우고 onUnauthorized 만 불러, 올리던
+ * 전송이 그만두지 않고 토큰 없이 커밋을 시도하거나 이어 올리기 기억을 지웠다(401 을 "다시 해도 소용없는
+ * 실패"로 봐서). 알림이 동기라 이 함수가 끝나기 전에 전송의 signal 이 끊긴다.
+ */
+function dropSession(usedBaseUrl: string | null, usedToken: string | null): void {
+  if (!usedToken || authToken !== usedToken || apiBaseUrl !== usedBaseUrl) return;
+  authToken = null;
+  for (const listener of targetListeners) listener({ serverChanged: false, token: null, reason: 'unauthorized' });
+  onUnauthorized?.(usedToken);
+}
+
 export function authHeaders(): Record<string, string> {
   return authToken ? { Authorization: `Bearer ${authToken}` } : {};
 }
@@ -207,6 +230,11 @@ interface RequestOptions {
   signal?: AbortSignal;
   /** 이 요청만 기다리는 시간을 바꾼다(ms). 서버가 오래 걸리는 일(업로드 완료 재해시)에 쓴다. */
   timeoutMs?: number;
+  /**
+   * false 면 실패해도 자동으로 다시 보내지 않는다(GET 만 해당 — 다른 메서드는 원래 다시 보내지 않는다).
+   * 자기 재시도 창이 있는 올리기와, 늦어지면 안 되는 시작 때의 확인에 쓴다.
+   */
+  retry?: boolean;
 }
 
 /** 서버 응답을 기다리는 최대 시간. 파일 업로드(FormData)에는 적용하지 않는다. */
@@ -215,16 +243,49 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** 제안 목록을 한 번에 받는 수. 변경 이력(서버 기본 30)과 같게. */
 const PROPOSAL_PAGE_SIZE = 30;
 
+/** 응답을 기다리다 시간이 다 돼 난 오류 — 연결 실패와 상태(0)가 같아, 다시 보낼지 정할 때 이것으로 가른다. */
+const timedOutErrors = new WeakSet<ApiError>();
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
- * 요청 실패(ApiError — 연결 끊김·시간 초과는 0, 그 밖은 HTTP 상태)를 실행 기록의 잡힌 예외로 센다.
+ * 요청을 보낸다. 조회(GET)가 연결 실패나 프록시의 502·503·504 로 실패하면 짧게 기다렸다 두 번까지 다시
+ * 보낸다(판정은 lib/pure/request-retry — 바꾸는 요청·호출자가 signal 을 준 요청·시간 초과는 다시 보내지 않는다).
+ *
+ * 요청 실패(ApiError — 연결 끊김·시간 초과는 0, 그 밖은 HTTP 상태)를 실행 기록의 잡힌 예외로 센다 —
+ * 다시 보내 성공한 것은 사용자가 본 실패가 아니라 세지 않고, 마지막 실패만 센다.
  * 종류 이름은 `ApiError.<상태>` 뿐이고 주소·메시지는 남기지 않는다(lib/telemetry.ts).
  */
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  try {
-    return await sendRequest<T>(path, options);
-  } catch (err) {
-    if (err instanceof ApiError) recordCaughtError(err, `ApiError.${err.status}`);
-    throw err;
+  // 기다리는 사이 서버를 바꾸거나 로그아웃·로그인했으면 다시 보내지 않는다 — 옛 화면의 요청이 새 서버로 간다.
+  const usedBaseUrl = apiBaseUrl;
+  const usedToken = authToken;
+  const startedAt = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await sendRequest<T>(path, options);
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        // 고른 서버가 없으면 요청이 나가지도 않는다 — 다시 해도 같은 안내라, 기다리게 하지 않고 바로 알린다.
+        usedBaseUrl !== null &&
+        shouldRetryRequest({
+          method: options.method,
+          attempt,
+          status: err.status,
+          timedOut: timedOutErrors.has(err),
+          hasCallerSignal: options.signal !== undefined,
+          hasBody: options.body !== undefined || options.formData !== undefined,
+          optedOut: options.retry === false,
+          elapsedMs: Date.now() - startedAt,
+        })
+      ) {
+        await sleep(retryDelayMs(attempt));
+        if (apiBaseUrl === usedBaseUrl && authToken === usedToken) continue;
+      }
+      if (err instanceof ApiError) recordCaughtError(err, `ApiError.${err.status}`);
+      throw err;
+    }
   }
 }
 
@@ -260,8 +321,11 @@ async function sendRequest<T>(path: string, options: RequestOptions = {}): Promi
       controller.abort();
     }, options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   }
-  const timeoutError = () =>
-    new ApiError(0, 'internal', `${NO_RESPONSE} 잠시 후 다시 시도해 주세요.`);
+  const timeoutError = () => {
+    const error = new ApiError(0, 'internal', `${NO_RESPONSE} 잠시 후 다시 시도해 주세요.`);
+    timedOutErrors.add(error);
+    return error;
+  };
 
   try {
     let response: Response;
@@ -282,15 +346,7 @@ async function sendRequest<T>(path: string, options: RequestOptions = {}): Promi
       );
     }
 
-    if (
-      response.status === 401 &&
-      usedToken &&
-      authToken === usedToken &&
-      apiBaseUrl === usedBaseUrl
-    ) {
-      authToken = null;
-      onUnauthorized?.(usedToken);
-    }
+    if (response.status === 401) dropSession(usedBaseUrl, usedToken);
 
     if (!response.ok) {
       let parsed: ApiErrorBody | null = null;
@@ -349,7 +405,8 @@ const CHUNK_TIMEOUT_MS = 120_000;
 /**
  * 바이트를 그대로 보내고 JSON 응답을 받는다 — 나눠 올리기 조각용. 보낸 양을 onProgress 로 알려 준다.
  * fetch 는 올리는 진행률을 주지 않아 XMLHttpRequest 를 쓴다(웹·네이티브 모두 있다).
- * 401 처리는 request 와 같다 — 이 요청에 쓴 서버·토큰이 지금과 같을 때만 세션을 지운다.
+ * 401 처리는 request 와 같다(dropSession) — 이 요청에 쓴 서버·토큰이 지금과 같을 때만 세션을 지운다.
+ * 조각은 다시 보내지 않는다 — 끊기면 lib/transfer.ts 가 서버에 받은 위치를 물어 이어 간다.
  */
 function sendBytes<T>(
   method: 'PUT' | 'POST',
@@ -384,11 +441,9 @@ function sendBytes<T>(
     xhr.onerror = networkError;
     xhr.ontimeout = networkError;
     xhr.onload = () => {
+      // settle 로 abort 리스너를 뗀 뒤라, dropSession 이 전송을 그만두게 해도 이 xhr 을 다시 끊지 않는다.
       settle();
-      if (xhr.status === 401 && usedToken && authToken === usedToken && apiBaseUrl === usedBaseUrl) {
-        authToken = null;
-        onUnauthorized?.(usedToken);
-      }
+      if (xhr.status === 401) dropSession(usedBaseUrl, usedToken);
       let parsed: unknown = null;
       try {
         parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
@@ -466,7 +521,8 @@ export const api = {
   issueRecoveryCodes: (payload: { currentPassword: string }) =>
     request<RecoveryCodesIssued>('/api/auth/recovery-codes', { method: 'POST', body: payload }),
 
-  me: () => request<{ user: User }>('/api/auth/me'),
+  // 앱을 켤 때 부른다(state/auth) — 서버가 꺼져 있으면 저장해 둔 사용자로 바로 시작하게 다시 보내지 않는다.
+  me: () => request<{ user: User }>('/api/auth/me', { retry: false }),
 
   updateProfile: (payload: { displayName: string }) =>
     request<{ user: User }>('/api/auth/me', { method: 'PATCH', body: payload }),
@@ -583,7 +639,9 @@ export const api = {
   startUpload: (repoId: string, payload: { name: string; size: number }) =>
     request<{ upload: UploadSession }>(`/api/repos/${repoId}/uploads`, { method: 'POST', body: payload }),
 
-  getUpload: (uploadId: string) => request<{ upload: UploadSession }>(`/api/uploads/${uploadId}`),
+  // 올리기에는 자기 재시도 창(lib/transfer.ts RetryWindow)이 있다 — 여기서도 다시 보내면 이중으로 기다리고,
+  // 그 사이에는 멈추기가 먹지 않는다.
+  getUpload: (uploadId: string) => request<{ upload: UploadSession }>(`/api/uploads/${uploadId}`, { retry: false }),
 
   putChunk: (
     uploadId: string,

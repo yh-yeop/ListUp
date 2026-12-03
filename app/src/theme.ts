@@ -73,6 +73,13 @@ export const spacing = {
   xxl: 32,
 } as const;
 
+/**
+ * 손가락으로 누르는 것의 최소 높이(아이콘 버튼은 너비도). iOS 44pt · WCAG 2.5.5 기준.
+ * hitSlop 으로 풀지 않는다 — 웹에서는 안 먹고, 줄바꿈되는 버튼 줄에서는 이웃과 겹치며,
+ * 안드로이드에서는 부모(가로 ScrollView 등) 밖으로 나간 부분이 닿지 않는다.
+ */
+export const TOUCH_MIN = 44;
+
 export const radius = {
   sm: 8,
   md: 12,

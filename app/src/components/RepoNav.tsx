@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, usePathname } from 'expo-router';
 import type { ComponentProps } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { fontSize, radius, spacing, useTheme } from '../theme';
+import { TOUCH_MIN, fontSize, radius, spacing, useTheme } from '../theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -60,6 +60,9 @@ export function RepoNav({ repoId, openProposals }: { repoId: string; openProposa
               gap: 6,
               paddingHorizontal: spacing.md,
               paddingVertical: spacing.sm,
+              // 글자 높이만으로는 약 33 이라 폰에서 누르기 어렵다. 가로 ScrollView 안이라 hitSlop 은 안 된다
+              // (안드로이드에서 ScrollView 밖으로 나간 부분은 닿지 않는다).
+              minHeight: TOUCH_MIN,
               borderRadius: radius.pill,
               backgroundColor: active ? colors.accentSoft : 'transparent',
               opacity: pressed ? 0.7 : 1,

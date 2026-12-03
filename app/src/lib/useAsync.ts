@@ -11,7 +11,11 @@ export interface AsyncState<T> {
   /** 당겨서 새로고침 중인지 (첫 로딩과 구분). */
   refreshing: boolean;
   reload(): void;
-  refresh(): void;
+  /**
+   * 새로 받기가 끝나면(성공이든 실패든) 풀리는 Promise — reject 하지 않는다. 동작 뒤 새 상태가 올 때까지 버튼을
+   * 잠가 두려는 화면이 기다린다(제안 상세). 더 새 요청에 밀리면 그 요청보다 먼저 풀릴 수 있다. 안 기다려도 된다.
+   */
+  refresh(): Promise<void>;
 }
 
 /**
@@ -84,6 +88,7 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
     loading,
     refreshing,
     reload: () => void run('initial'),
-    refresh: () => void run('refresh'),
+    // run 은 오류를 안에서 다 처리하므로 기다리지 않는 호출부(`state.refresh()`)에 처리 안 된 거절이 생기지 않는다.
+    refresh: () => run('refresh'),
   };
 }

@@ -158,3 +158,36 @@ export function describeCommitFailure(
   if (conflicts.length > MAX_FAILURES_SHOWN) lines.push(`외 ${conflicts.length - MAX_FAILURES_SHOWN}건 더`);
   return { tone: 'error', title, message: lines.filter(Boolean).join('\n') || undefined };
 }
+
+/** 요청 대상이 바뀐 것 — api/client 의 ApiTargetChange 와 같은 모양(여기서는 그 파일을 불러오지 않는다). */
+export interface TargetChange {
+  serverChanged: boolean;
+  token: string | null;
+  reason?: 'unauthorized';
+}
+
+/**
+ * 요청 대상이 바뀌었을 때 진행 중인 전송을 그만둘지, 그만둔다면 왜인지. 그대로 두면 null.
+ * - 'unauthorized': 서버가 토큰을 거절했다(401 — 다른 기기에서 로그아웃·비밀번호 변경). 같은 서버라 다시
+ *   로그인하면 끊긴 파일을 이어 올릴 수 있다.
+ * - 'target': 서버를 바꿨거나 로그아웃했다 — 요청이 이제 다른 서버로(또는 토큰 없이) 간다.
+ * 같은 서버에서 토큰만 새로 받은 것(비밀번호 변경·다른 기기 로그아웃 뒤 갈아 끼우기)은 이어 간다.
+ */
+export function transferStopReason(change: TargetChange): 'unauthorized' | 'target' | null {
+  if (change.serverChanged) return 'target';
+  if (change.token !== null) return null;
+  return change.reason === 'unauthorized' ? 'unauthorized' : 'target';
+}
+
+/** 전송을 그만뒀다고 알리는 토스트 문구 — 이유마다 다음에 할 일이 다르다. */
+export function describeTransferStop(reason: 'unauthorized' | 'target'): { title: string; message: string } {
+  return reason === 'unauthorized'
+    ? {
+        title: '로그인이 끊겨 진행 중이던 전송을 멈췄습니다.',
+        message: '다시 로그인한 뒤 같은 파일을 올리면 받은 데서 이어 갑니다.',
+      }
+    : {
+        title: '진행 중이던 전송을 멈췄습니다.',
+        message: '서버를 바꾸거나 로그아웃하면 올리기·받기를 이어 가지 않습니다.',
+      };
+}

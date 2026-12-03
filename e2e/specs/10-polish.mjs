@@ -151,6 +151,40 @@ export default async function run(t, env) {
     await page.waitForTimeout(3500);
     t.must(puts.length === sent, `버린 뒤에는 조각을 더 보내지 않는다 (${sent} → ${puts.length})`);
     t.must(deletes.length >= 1, '버리면서 끊은 업로드 세션을 서버에서 치운다');
+
+    // ⑤ 이미 담은 파일을 고쳐 다시 담으면 두 줄이 되지 않고 새 파일로 바뀐다. 경로 칸을 고쳐 다른 줄과 같아지면
+    // 그 줄에 바로 표시하고 「제안 올리기」를 막는다. 예전에는 둘 다 제출을 눌러야 "같은 경로가 두 번"으로 알았다.
+    // (저장소에 같은 내용이 있으면 서버가 "내용이 그대로"로 거절하므로 내용을 바꿔 담는다.)
+    const stageOne = async (name, content) => {
+      fs.writeFileSync(path.join(work, name), content);
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: '파일 담기' }).click();
+      await (await chooser).setFiles(path.join(work, name));
+    };
+    await page.getByRole('button', { name: '변경 제안 만들기' }).click();
+    await page.getByRole('button', { name: '파일 담기' }).waitFor();
+    await stageOne('a.txt', '고친 a');
+    await page.getByText('담은 변경 (1)').waitFor({ timeout: 15000 });
+    await stageOne('a.txt', '다시 고친 a');
+    await page.getByText('이미 담은 1개는 새 파일로 바꿨습니다').waitFor({ timeout: 15000 });
+    t.must((await page.getByText('담은 변경 (1)').count()) === 1, '같은 파일을 다시 담으면 한 줄로 남는다');
+    t.must((await page.getByRole('button', { name: '이 변경 빼기' }).count()) === 1, '담은 줄이 하나뿐이다');
+    await stageOne('b.txt', '고친 b');
+    await page.getByText('담은 변경 (2)').waitFor({ timeout: 15000 });
+    await page.getByPlaceholder('예: 3월 회의록 오타 수정').fill('겹침 시험');
+    const submitProposal = page.getByRole('button', { name: '제안 올리기 (2개 변경)' });
+    t.must(await submitProposal.isEnabled(), '겹치는 줄이 없으면 올릴 수 있다');
+    const pathInputs = page.getByPlaceholder('저장할 경로 (예: 문서/회의록.md)');
+    await pathInputs.nth(1).fill('a.txt');
+    await page.getByText('다른 줄과 경로가 같습니다', { exact: false }).first().waitFor({ timeout: 5000 });
+    t.must((await page.getByText('다른 줄과 경로가 같습니다', { exact: false }).count()) === 2, '겹치는 두 줄에 바로 표시한다');
+    t.must(await submitProposal.isDisabled(), '경로가 겹치면 「제안 올리기」가 막혀 있다');
+    await pathInputs.nth(1).fill('b.txt');
+    await page.getByText('다른 줄과 경로가 같습니다', { exact: false }).first().waitFor({ state: 'detached', timeout: 5000 });
+    await submitProposal.click();
+    await page.waitForURL(/\/proposal\//, { timeout: 15000 });
+    const made = (await api(A, `/api/repos/${repo2.id}/proposals`, undefined, token)).json.proposals;
+    t.must(made.length === 1 && made[0].title === '겹침 시험', '겹침을 고치면 제안이 올라간다');
     await ctx.close();
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

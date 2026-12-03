@@ -23,21 +23,12 @@ import {
 import { ApiError, api, getMaxUploadBytes } from '../../../src/api/client';
 import { confirmAction, notify, notifyError } from '../../../src/lib/dialogs';
 import { pickFiles } from '../../../src/lib/files';
+import { duplicateKeys, isPathStaged, mergeStaged, type StagedChange } from '../../../src/lib/pure/staged-changes';
 import { OFFLINE_HINT } from '../../../src/lib/pure/transfer-report';
 import { isAbandoned, uploadMany } from '../../../src/lib/transfer';
-import { TransferBusy, runTransfer, useTransfers, type TransferHandle } from '../../../src/lib/transfer-store';
+import { TransferBusy, runTransfer, useTransferRunning, type TransferHandle } from '../../../src/lib/transfer-store';
 import { useAsync } from '../../../src/lib/useAsync';
 import { fontSize, monoFont, spacing, useTheme } from '../../../src/theme';
-
-/** 화면에서 준비 중인 변경 한 건. */
-interface StagedChange {
-  key: string;
-  path: string;
-  /** null 이면 삭제 제안. */
-  blobHash: string | null;
-  size: number;
-  originalName: string;
-}
 
 export default function NewProposalScreen() {
   const { repoId, path: initialPath } = useLocalSearchParams<{ repoId: string; path?: string }>();
@@ -47,10 +38,13 @@ export default function NewProposalScreen() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [staged, setStaged] = useState<StagedChange[]>([]);
+  // 올리기를 기다린 뒤(addFiles)에는 클로저의 staged 가 옛 값이라, 무엇이 바뀌었는지 알릴 때 지금 값을 본다.
+  const stagedRef = useRef(staged);
+  stagedRef.current = staged;
   // 담는 중인 파일은 전송 스토어가 올리고 진행 카드는 루트의 TransferHost 가 그린다. 이 화면이 시작한 것만 본다.
   const [jobId, setJobId] = useState<number | null>(null);
-  const transfers = useTransfers(repoId);
-  const uploading = jobId !== null && transfers.jobs.some((job) => job.id === jobId);
+  // 진행률이 아니라 "아직 담는 중인가" 하나만 지켜본다 — useTransfers 는 진행 이벤트마다 화면 전체를 다시 그렸다.
+  const uploading = useTransferRunning(jobId);
   const jobRef = useRef<TransferHandle<unknown> | null>(null);
   // 담는 동안 화면을 버리면(뒤로 → 버리기) 응답 뒤의 setState·토스트를 하지 않는다.
   const mountedRef = useRef(true);
@@ -176,7 +170,20 @@ export default function NewProposalScreen() {
           setError(`${failures.length}개를 담지 못했습니다 — ${shown.join(', ')}${rest > 0 ? ` 외 ${rest}개` : ''}`);
         }
       }
-      setStaged((prev) => [...prev, ...added]);
+      // 이미 담은 경로를 다시 담으면(고친 파일을 다시 고른 것) 묻지 않고 새 파일로 바꾸고 알린다 — 예전에는
+      // 두 줄이 되어 제출 때에야 막혔다. 올린 것만 바꾼다(실패·멈춘 파일의 옛 줄은 그대로 남는다).
+      if (added.length > 0) {
+        const { replacedPaths } = mergeStaged(stagedRef.current, added);
+        setStaged((prev) => mergeStaged(prev, added).staged);
+        if (replacedPaths.length > 0) {
+          const shown = replacedPaths.slice(0, 3).join(', ');
+          const rest = replacedPaths.length - Math.min(replacedPaths.length, 3);
+          notify(
+            `이미 담은 ${replacedPaths.length}개는 새 파일로 바꿨습니다`,
+            `${shown}${rest > 0 ? ` 외 ${rest}개` : ''}`,
+          );
+        }
+      }
       if (tooLarge.length > 0) {
         notifyError(
           '너무 큰 파일은 건너뛰었습니다.',
@@ -190,7 +197,8 @@ export default function NewProposalScreen() {
 
   function stageDeletion(filePath: string) {
     setStaged((prev) => {
-      if (prev.some((change) => change.path === filePath)) return prev;
+      // 경로 칸에 `a//b.txt` 처럼 적어 둔 줄도 같은 파일이다 — 정규화해서 견준다.
+      if (isPathStaged(prev, filePath)) return prev;
       return [
         ...prev,
         {
@@ -260,6 +268,9 @@ export default function NewProposalScreen() {
     }
   }
 
+  // 경로 칸을 고쳐 다른 줄과 같아진 줄 — 그 줄에 바로 표시하고 제출을 미리 막는다(서버도 400 으로 거절한다).
+  const duplicated = duplicateKeys(staged);
+
   // 제출 버튼이 흐린 이유 — 제목 칸은 화면 맨 위라 버튼만 봐서는 알 수 없다.
   const submitBlocker = !title.trim()
     ? '제목을 입력하면 올릴 수 있습니다.'
@@ -267,7 +278,9 @@ export default function NewProposalScreen() {
       ? '파일을 담거나 지울 파일을 골라야 올릴 수 있습니다.'
       : uploading || preparing
         ? '파일을 담는 중입니다. 끝나면 올릴 수 있습니다.'
-        : null;
+        : duplicated.size > 0
+          ? '경로가 같은 줄이 있습니다. 경로를 고치거나 하나를 빼면 올릴 수 있습니다.'
+          : null;
 
   return (
     <Screen>
@@ -356,6 +369,9 @@ export default function NewProposalScreen() {
                     style={{ fontFamily: monoFont, fontSize: fontSize.sm }}
                   />
                 )}
+                {duplicated.has(change.key) ? (
+                  <Caption style={{ color: colors.danger }}>다른 줄과 경로가 같습니다 — 경로를 고치거나 하나를 빼 주세요.</Caption>
+                ) : null}
               </View>
             ))}
           </View>
@@ -419,7 +435,7 @@ export default function NewProposalScreen() {
             ))}
 
             {treeState.data.files.map((file) => {
-              const alreadyStaged = staged.some((change) => change.path === file.path);
+              const alreadyStaged = isPathStaged(staged, file.path);
               return (
                 <View key={file.path}>
                   <Divider />
@@ -466,7 +482,7 @@ export default function NewProposalScreen() {
         label={`제안 올리기 (${staged.length}개 변경)`}
         onPress={submit}
         loading={submitting}
-        disabled={staged.length === 0 || !title.trim() || uploading || preparing}
+        disabled={staged.length === 0 || !title.trim() || uploading || preparing || duplicated.size > 0}
         full
       />
     </Screen>

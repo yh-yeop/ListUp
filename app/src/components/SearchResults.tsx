@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { formatBytes, formatRelativeTime } from '@listup/shared';
 import { ApiError } from '../api/client';
 import { listRepoFolder, type RepoFile } from '../lib/folder-compare';
-import { MAX_SEARCH_RESULTS, searchFiles } from '../lib/search';
+import { MAX_SEARCH_RESULTS, prepareSearch, searchPrepared } from '../lib/search';
 import { fontSize, spacing, useTheme } from '../theme';
 import { Caption, Card, Divider, EmptyState, ErrorNotice, IconButton, Loading } from './ui';
 
@@ -73,7 +73,9 @@ export function SearchResults({
 }) {
   const { colors } = useTheme();
   const { files, error, retry } = useRepoFiles(repoId, snapshotId, headId, query.trim().length > 0);
-  const results = useMemo(() => (files ? searchFiles(files, query) : []), [files, query]);
+  // 경로·이름 접기(NFC·소문자)는 목록을 받았을 때 한 번만 — 글자를 칠 때마다 파일 전체를 다시 접지 않는다.
+  const prepared = useMemo(() => (files ? prepareSearch(files) : null), [files]);
+  const results = useMemo(() => (prepared ? searchPrepared(prepared, query) : []), [prepared, query]);
 
   if (error) return <ErrorNotice message={error} onRetry={retry} />;
   if (!files) return <Loading label="저장소 전체에서 찾는 중…" />;

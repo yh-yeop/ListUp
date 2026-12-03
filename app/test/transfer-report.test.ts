@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import {
   canCancel,
   describeCommitFailure,
+  describeTransferStop,
+  transferStopReason,
   describeUploadOutcome,
   phaseLabel,
   type UploadSummary,
@@ -138,5 +140,23 @@ describe('phaseLabel', () => {
     assert.equal(phaseLabel('finishing', '올리는 중'), '서버에서 마무리하는 중');
     assert.equal(phaseLabel('committing', '올리는 중'), '반영하는 중');
     assert.equal(phaseLabel('committing', '올리는 중', '제안 만드는 중'), '제안 만드는 중');
+  });
+});
+
+describe('transferStopReason', () => {
+  it('서버를 바꾸거나 로그아웃하면 그만둔다', () => {
+    assert.equal(transferStopReason({ serverChanged: true, token: 'next' }), 'target');
+    assert.equal(transferStopReason({ serverChanged: true, token: null }), 'target');
+    assert.equal(transferStopReason({ serverChanged: false, token: null }), 'target');
+  });
+
+  it('401 로 세션이 끊기면 그만두되 이유를 따로 알린다', () => {
+    assert.equal(transferStopReason({ serverChanged: false, token: null, reason: 'unauthorized' }), 'unauthorized');
+    assert.notEqual(describeTransferStop('unauthorized').title, describeTransferStop('target').title);
+    assert.match(describeTransferStop('unauthorized').title, /로그인이 끊겨/);
+  });
+
+  it('같은 서버에서 토큰만 갈아 끼우면 이어 간다', () => {
+    assert.equal(transferStopReason({ serverChanged: false, token: 'fresh' }), null);
   });
 });
