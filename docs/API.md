@@ -57,7 +57,7 @@ Authorization: Bearer <token>
   수준 4 이하 서버에서는 앱이 그 버튼·화면을 숨기고, 로그아웃은 기기에서만 지운다),
   6 = 1.10.0 (health 의 `maxRepoBytes`, 나눠 올리기 complete 멱등 — 같은 사용자가 10분 안에 다시 부르면 같은 blob,
   조각별 해시 이어 계산 — 수준 5 이하 서버에서는 앱이 용량 사전 검사만 건너뛴다),
-  7 = 다음 릴리즈 (복구 코드 `/auth/recovery-codes`·코드만으로 `/auth/reset`, 여러 파일 커밋의 `expect` — 수준 6 이하
+  7 = 1.11.0 (복구 코드 `/auth/recovery-codes`·코드만으로 `/auth/reset`, 여러 파일 커밋의 `expect` — 수준 6 이하
   서버에서는 앱이 복구 코드 카드에 "서버 업데이트 필요"를 보이고, `expect` 는 무시된다).
   **필드가 없는 서버(1.1.0 까지)는 `1`** 입니다.
 - `version` — 서버 버전(`server/package.json`). 사람에게 보여주는 용도이고 호환 판단에는 쓰지 않습니다.
