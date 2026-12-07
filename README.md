@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://github.com/yh-yeop/ListUp/releases/latest"><b>내려받기</b></a> ·
+  <a href="https://yh-yeop.github.io/ListUp/"><b>웹에서 열기</b></a> ·
   <a href="#3분-만에-시작하기">3분 만에 시작하기</a> ·
   <a href="#자세히--무엇을-할-수-있나">기능 전체</a> ·
   <a href="docs/ARCHITECTURE.md">설계</a> ·
@@ -63,6 +64,7 @@
    주소를 켜고 내 계정을 만듭니다.
 3. **새 저장소**를 만들고 파일을 끌어다 놓은 뒤, **초대** 탭에서 링크(또는 QR)를 만들어 보냅니다.
    받은 사람은 PC 앱·안드로이드 앱(`…-android.apk`)·웹 브라우저 중 편한 것으로 들어옵니다.
+   설치 없이 쓰려면 [웹 클라이언트](https://yh-yeop.github.io/ListUp/)에서 서버 주소만 넣으면 됩니다(https 주소인 서버만).
 
 명령줄 서버, 소스에서 빌드하기, 고정 주소 같은 자세한 길은 아래 [실행하기](#실행하기)에 있습니다.
 
@@ -151,6 +153,7 @@ Copyright (C) 2026 yh-yeop
 | `listup-<버전>-windows-setup.exe` | **PC 앱 (Windows).** 서버 목록에서 들어갈 서버를 고르고, **이 PC 에서 서버를 열 수도** 있습니다 |
 | `listup-<버전>-android.apk` | **폰 앱.** 설치해 두면 서버가 꺼져 있어도 켜지고, 서버 목록에서 들어갈 서버를 고릅니다 |
 | `listup-<버전>.zip` | **명령줄로 서버를 여는 사람** (리눅스·맥, 또는 터미널이 편한 사람). 아래처럼 켭니다 |
+| [웹 클라이언트](https://yh-yeop.github.io/ListUp/) | **설치 없이 브라우저로.** 서버가 꺼져 있어도 열리고, 서버 목록은 브라우저에 남습니다. 홈 화면·바탕화면에 앱으로 설치할 수도 있습니다 |
 
 폰 앱은 "출처를 알 수 없는 앱" 설치를 허용해야 설치됩니다. PC 앱은 코드 서명을 하지 않아 Windows 가
 "PC 보호" 경고를 띄웁니다 — **추가 정보 → 실행**. 켠 뒤 **서버 추가**로 서버 주소를 넣으세요.
@@ -328,6 +331,12 @@ npm run build:web --workspace @listup/app    # app/dist/ 에 생성
 (`LISTUP_WEB_DIR` 로 위치 변경, 비우려면 빌드 결과를 지우면 됩니다).
 `EXPO_PUBLIC_LISTUP_API_URL=/` 로 빌드하면 웹 번들이 상대 경로로 API 를 부르므로,
 도메인이 무엇이든 재빌드 없이 동작합니다.
+
+**웹 클라이언트**(서버와 무관하게 늘 열리는 브라우저판)는 `node scripts/build-webclient.mjs`(→ `app/dist-webclient/`,
+하위 경로 `/ListUp`)로 만들고, 릴리즈를 낼 때 `.github/workflows/webclient.yml` 이 그 태그로 빌드해
+GitHub Pages(https://yh-yeop.github.io/ListUp/)에 올립니다. https 페이지라 **https 주소인 서버(Tailscale Funnel·터널)에만**
+붙습니다 — 공유기 안 `http://` 주소는 브라우저가 막고, 앱이 그 이유를 알려 줍니다(이 기기의 `localhost` 는 됩니다).
+서버의 `LISTUP_CORS_ORIGIN` 을 좁혔다면 `https://yh-yeop.github.io` 도 넣어야 합니다.
 
 ### 5. 밖에서 접속 — `npm run serve`
 

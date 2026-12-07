@@ -82,9 +82,12 @@ interface UpdateCache {
   promptedVersion: string | null;
 }
 
-/** 업데이트를 확인하는 빌드인지 — 설치형 클라이언트만. */
+/**
+ * 업데이트를 확인하는 빌드인지 — 설치형 클라이언트(PC 앱·안드로이드 앱)만. 따로 올린 웹 클라이언트는
+ * 배포가 곧 업데이트라(새로 고치면 새 판) 확인하지 않는다 — scripts/build-webclient.mjs 가 EXPO_PUBLIC_LISTUP_HOSTED=1 로 빌드한다.
+ */
 export function updateChecksEnabled(): boolean {
-  return IS_CLIENT_BUILD;
+  return IS_CLIENT_BUILD && process.env.EXPO_PUBLIC_LISTUP_HOSTED !== '1';
 }
 
 async function readCache(): Promise<UpdateCache> {

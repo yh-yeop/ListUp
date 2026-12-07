@@ -114,6 +114,9 @@ PC 실행이 가능하다. 코드를 만지면 테스트·타입 검사를 바�
 **결정 (2026-09-14):** 폰은 **이 PC 에서 직접 빌드한 APK** (Expo 계정 안 씀, JDK 17·Android SDK
 설치), PC 는 **설치형 앱** (웹 클라이언트는 https 라 LAN 의 http 서버에 못 붙어서 뺌).
 
+- [x] **웹 클라이언트 (Pages)** — 2026-12-07. 위 결정(웹 클라이언트 뺌)을 되돌림 — https 서버(Funnel·터널)만이라도 설치 없이
+      쓰게. `https://yh-yeop.github.io/ListUp/`, `scripts/build-webclient.mjs` + `.github/workflows/webclient.yml`(릴리즈 때 배포).
+      http 후보는 확인하지 않고 이유를 알림(`isMixedContentBlocked`), 업데이트 확인 끔, 앱으로 설치(manifest · 아이콘 `app/assets/web/`).
 - [x] **① 클라이언트 모드** — 2026-09-14. 설치형에는 "앱을 준 서버"가 없다. `IS_CLIENT_BUILD`
       (릴리스 네이티브 또는 `EXPO_PUBLIC_LISTUP_CLIENT=1` 웹 빌드)면 기본 서버를 두지 않고, 로그인돼
       있지 않으면 늘 서버 목록(로그아웃·세션 만료·지금 서버 삭제 뒤에도). 클라이언트 모드 웹을

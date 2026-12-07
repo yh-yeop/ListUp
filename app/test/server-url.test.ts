@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { firstReachable, serverUrlCandidates } from '../src/lib/pure/server-url';
+import { firstReachable, isMixedContentBlocked, serverUrlCandidates } from '../src/lib/pure/server-url';
 
 describe('serverUrlCandidates', () => {
   it('http(s):// 를 적었으면 그것만', () => {
@@ -57,5 +57,21 @@ describe('firstReachable', () => {
     assert.equal(await firstReachable([Promise.resolve('no'), later('no', 5)], hit), null);
     assert.deepEqual(await firstReachable([Promise.reject(new Error('x')), Promise.resolve('ok')], hit), { index: 1, value: 'ok' });
     assert.equal(await firstReachable([], hit), null);
+  });
+});
+
+describe('isMixedContentBlocked', () => {
+  it('https 페이지에서 http 주소는 막힌다', () => {
+    assert.equal(isMixedContentBlocked('https:', 'http://192.168.0.10:4000'), true);
+    assert.equal(isMixedContentBlocked('https:', 'http://my-pc:4000'), true);
+  });
+
+  it('이 기기 주소 · https 주소 · https 가 아닌 페이지는 막히지 않는다', () => {
+    assert.equal(isMixedContentBlocked('https:', 'http://localhost:4000'), false);
+    assert.equal(isMixedContentBlocked('https:', 'http://127.0.0.1:4000'), false);
+    assert.equal(isMixedContentBlocked('https:', 'http://[::1]:4000'), false);
+    assert.equal(isMixedContentBlocked('https:', 'https://listup.example.com'), false);
+    assert.equal(isMixedContentBlocked('http:', 'http://192.168.0.10:4000'), false);
+    assert.equal(isMixedContentBlocked(null, 'http://192.168.0.10:4000'), false);
   });
 });

@@ -37,6 +37,19 @@ export function serverUrlCandidates(raw: string): string[] {
 }
 
 /**
+ * https 페이지(따로 올린 웹 클라이언트)에서 이 주소로 요청을 보낼 수 없는지 — 브라우저가 섞인 콘텐츠로 막는다.
+ * 이 기기 주소(localhost·127.0.0.1·[::1])는 브라우저가 안전한 곳으로 봐서 http 여도 열어 준다.
+ * pageProtocol 은 지금 페이지의 `location.protocol`(웹이 아니면 null).
+ */
+export function isMixedContentBlocked(pageProtocol: string | null, url: string): boolean {
+  if (pageProtocol !== 'https:') return false;
+  const match = /^http:\/\/(\[[^\]]+\]|[^\s/:?#]+)/i.exec(url);
+  if (!match) return false;
+  const host = match[1].toLowerCase();
+  return !(host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host));
+}
+
+/**
  * 한꺼번에 시작한 확인들 가운데 **앞에서부터 처음 닿은 것**을, 정해지는 즉시 돌려준다. 모두 안 닿으면 null.
  *
  * 전부 끝나기를 기다리면(Promise.all) 가장 느린 후보만큼 걸린다 — 이름 있는 주소는 https 가 바로 답해도

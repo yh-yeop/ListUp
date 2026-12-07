@@ -1,0 +1,53 @@
+# 따로 올리는 웹 클라이언트를 GitHub Pages 에 — https://yh-yeop.github.io/ListUp/
+# 릴리즈를 낼 때 그 태그로 빌드해 올린다(배포된 앱과 같은 판). 손으로 돌리면 고른 브랜치·태그로.
+name: Web client
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 의존성
+        run: npm ci
+
+      - name: 웹 클라이언트 빌드
+        run: node scripts/build-webclient.mjs --out webclient --base /ListUp
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: webclient
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

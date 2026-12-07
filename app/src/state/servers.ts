@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_VERSION, REQUIRED_SERVER_API_LEVEL, type HealthResponse } from '@listup/shared';
 import { DEFAULT_API_BASE_URL, IS_CLIENT_BUILD } from '../api/client';
-import { firstReachable, serverUrlCandidates } from '../lib/pure/server-url';
+import { Platform } from 'react-native';
+import { firstReachable, isMixedContentBlocked, serverUrlCandidates } from '../lib/pure/server-url';
 import type { UnreachableReason } from '../lib/pure/troubleshoot';
 import {
   DEFAULT_SERVER_ID,
@@ -151,6 +152,16 @@ export async function checkServer(url: string, signal?: AbortSignal): Promise<Se
 
 export { DEFAULT_SERVER_PORT, serverUrlCandidates } from '../lib/pure/server-url';
 
+/** 지금 페이지의 프로토콜(웹일 때만). https 로 올린 웹 클라이언트는 http 서버에 붙지 못한다(isMixedContentBlocked). */
+function pageProtocol(): string | null {
+  return Platform.OS === 'web' && typeof location !== 'undefined' ? location.protocol : null;
+}
+
+/** 이 페이지(https 웹 클라이언트)에서는 브라우저가 막아 닿을 수 없는 주소인지. */
+export function blockedHere(url: string): boolean {
+  return isMixedContentBlocked(pageProtocol(), url);
+}
+
 /**
  * 사람이 적은 주소(일부만 적어도 된다)를 실제로 닿는 서버 주소로. 후보를 한꺼번에 확인해 앞에서부터 처음
  * 닿은 것을 고른다 — 차례로 하면 닿지 않는 후보마다 기다려야 한다. 고를 후보가 정해지면 뒤 후보는 기다리지
@@ -158,8 +169,11 @@ export { DEFAULT_SERVER_PORT, serverUrlCandidates } from '../lib/pure/server-url
  * 채웠다. 주소가 아니면 null, 아무 데도 안 닿으면 첫 후보와 unreachable(이때는 모든 후보가 끝나야 안다).
  */
 export async function resolveServer(raw: string): Promise<{ url: string; check: ServerCheck } | null> {
-  const candidates = serverUrlCandidates(raw);
-  if (candidates.length === 0) return null;
+  const all = serverUrlCandidates(raw);
+  if (all.length === 0) return null;
+  // https 웹 클라이언트에서 http 후보는 브라우저가 막으므로 확인하지 않는다. 다 막히면 첫 후보로 이유를 보여 준다.
+  const candidates = all.filter((url) => !blockedHere(url));
+  if (candidates.length === 0) return { url: all[0], check: { status: 'unreachable', reason: 'network' } };
   const rest = new AbortController();
   const checks = candidates.map((url) => checkServer(url, rest.signal));
   try {
@@ -189,6 +203,9 @@ export function describeCheck(check: ServerCheck, url: string): string | null {
     case 'ok':
       return null;
     case 'unreachable':
+      if (blockedHere(url)) {
+        return `이 웹 클라이언트(https)에서는 http 주소(${describeUrl(url)})에 붙을 수 없습니다 — 브라우저가 막습니다.\n서버의 https 공개 주소(Tailscale Funnel·Cloudflare 터널)를 쓰거나, PC 앱·안드로이드 앱으로 들어와 주세요.`;
+      }
       return `${describeUrl(url)} 에서 ListUp 서버 응답을 받지 못했습니다.\n주소와 서버가 켜져 있는지 확인해 주세요.`;
     case 'server-older':
       return `이 서버${version}는 앱보다 오래된 버전이라 들어갈 수 없습니다.\n서버 주인에게 서버 업데이트를 부탁하세요.`;

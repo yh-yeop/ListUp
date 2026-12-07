@@ -333,6 +333,9 @@ app/
 - **서버 모드 / 클라이언트 모드** — 앱을 서버가 줬거나(같은 오리진 웹) 개발 중이면 서버 모드,
   설치형(릴리스 네이티브, `EXPO_PUBLIC_LISTUP_CLIENT=1` 웹 빌드)이면 클라이언트 모드입니다
   (`client.ts` 의 `IS_CLIENT_BUILD`). 설치형은 서버가 꺼져 있어도 켜지고, 고른 서버가 없을 수 있습니다.
+  **따로 올린 웹 클라이언트**(GitHub Pages `/ListUp/`, `scripts/build-webclient.mjs` — 하위 경로는 `app/app.config.js` 가
+  `EXPO_PUBLIC_LISTUP_BASE_URL` 로 `experiments.baseUrl` 에 얹는다)도 클라이언트 모드 웹입니다. https 페이지라 http 서버는
+  브라우저가 막으므로 그 후보는 확인하지 않고 이유를 보여 주며(`servers.ts` `blockedHere`), 업데이트 확인은 하지 않습니다(배포가 곧 업데이트).
 - **기본 서버** — 서버 모드에만 있고 지울 수 없습니다. 주소를 저장하지 않고 위의 기본 주소를 매번
   따라갑니다. 개발 중 PC 의 LAN IP 가 바뀌어도, 같은 오리진 웹 빌드("이 사이트")여도 그대로 맞습니다.
 - **로그인 전 첫 화면** — 서버 모드는 로그인 화면(앱을 열 때 서버가 여럿이면 목록부터), 클라이언트

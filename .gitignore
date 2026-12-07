@@ -16,3 +16,4 @@ ios/
 e2e/.cache/
 # PC 앱 묶음 (npm run desktop)
 desktop/.build/
+app/dist-webclient/
