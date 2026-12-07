@@ -20,7 +20,8 @@
   <a href="https://github.com/yh-yeop/ListUp/releases/latest"><b>내려받기</b></a> ·
   <a href="#3분-만에-시작하기">3분 만에 시작하기</a> ·
   <a href="#자세히--무엇을-할-수-있나">기능 전체</a> ·
-  <a href="docs/ARCHITECTURE.md">설계</a>
+  <a href="docs/ARCHITECTURE.md">설계</a> ·
+  <a href="mailto:yhyeopnx@gmail.com">문의</a>
 </p>
 
 <p align="center">
@@ -64,6 +65,8 @@
    받은 사람은 PC 앱·안드로이드 앱(`…-android.apk`)·웹 브라우저 중 편한 것으로 들어옵니다.
 
 명령줄 서버, 소스에서 빌드하기, 고정 주소 같은 자세한 길은 아래 [실행하기](#실행하기)에 있습니다.
+
+문의 · 제안은 [yhyeopnx@gmail.com](mailto:yhyeopnx@gmail.com), 오류 신고는 [이슈](https://github.com/yh-yeop/ListUp/issues)로 부탁드립니다.
 
 ---
 
