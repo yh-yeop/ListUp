@@ -35,7 +35,7 @@ type Snapshot = ReturnType<typeof currentTelemetrySnapshot>;
 
 const errorMessage = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
-/** 기록을 친구(과제 모으는 사람)에게 보내는 법 — 플랫폼마다 내보내기가 하는 일이 다르다. */
+/** 기록을 보내는 법 — 플랫폼마다 내보내기가 하는 일이 다르다. */
 function sendGuide(): string {
   if (desktopBridge()) return '「기록 내보내기」로 저장한 csv 파일을 메신저나 메일에 첨부해 보내세요.';
   if (Platform.OS === 'android') return '「기록 내보내기」를 누르면 공유 창이 뜹니다. 거기서 메신저나 메일을 고르세요.';
@@ -43,7 +43,7 @@ function sendGuide(): string {
 }
 
 /**
- * 실행 기록 — 학교 데이터 분석 과제용 성능·안정성 기록을 켜고 끄고, 내보내고, 지운다.
+ * 실행 기록 — 내부 분석용 성능·안정성 기록을 켜고 끄고, 내보내고, 지운다.
  * 기록은 이 기기에만 남고, 내보내기를 눌러야만 밖으로 나간다. 로그인 전후 모두 들어온다.
  */
 export default function TelemetryScreen() {
@@ -149,7 +149,7 @@ export default function TelemetryScreen() {
       <View style={{ gap: spacing.sm }}>
         <Title>실행 기록</Title>
         <Subtitle>
-          학교 데이터 분석 과제용으로, 앱을 한 번 실행할 때마다 성능·안정성 기록 한 줄을 이 기기에만 남깁니다.
+          내부 분석용으로, 앱을 한 번 실행할 때마다 성능·안정성 기록 한 줄을 이 기기에만 남깁니다.
           자동으로 보내지 않고, 직접 내보낼 때만 밖으로 나갑니다.
         </Subtitle>
       </View>
@@ -216,7 +216,7 @@ export default function TelemetryScreen() {
           />
         </Row>
         <View style={{ gap: spacing.xs }}>
-          <Body style={{ fontWeight: '600' }}>친구에게 보내는 법</Body>
+          <Body style={{ fontWeight: '600' }}>보내는 법</Body>
           <Caption style={{ lineHeight: 18 }}>{sendGuide()}</Caption>
         </View>
       </Card>

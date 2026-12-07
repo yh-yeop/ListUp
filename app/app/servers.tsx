@@ -115,7 +115,7 @@ export default function ServersScreen() {
       {/* 로그인 전에도 이 앱의 버전과 업데이트를 볼 수 있게 — 설치형 클라이언트의 첫 화면이다. */}
       <AppVersion />
 
-      {/* 실행 기록(학교 과제용) 설정 — 로그인하지 않아도 끄고 지울 수 있게 첫 화면에도 둔다. */}
+      {/* 실행 기록(내부 분석용) 설정 — 로그인하지 않아도 끄고 지울 수 있게 첫 화면에도 둔다. */}
       <Pressable
         onPress={() => router.push('/telemetry')}
         accessibilityRole="button"

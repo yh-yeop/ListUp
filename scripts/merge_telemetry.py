@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """실행 기록(텔레메트리) CSV 합치기 — 표준 라이브러리만, Python 3.8 이상.
 
-친구들이 앱의 「실행 기록」 화면 → "기록 내보내기" 로 보내 준 CSV 를 한 파일로 합친다.
+사용자가 앱의 「실행 기록」 화면 → "기록 내보내기" 로 보내 준 CSV 를 한 파일로 합친다.
 
     python scripts/merge_telemetry.py <파일 또는 폴더 ...> [-o merged.csv]
                                      [--errors-out merged-errors.csv]

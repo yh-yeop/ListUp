@@ -67,7 +67,7 @@ function RootNavigator() {
       {/* 도움말·연결 문제 해결 — 막혔을 때 들어오는 곳이라 로그인과 무관하게 연다. */}
       <Stack.Screen name="help" options={{ title: '사용법' }} />
       <Stack.Screen name="troubleshoot" options={{ title: '연결 문제 해결' }} />
-      {/* 실행 기록(학교 과제용, 사용자가 동의했을 때만) 설정 — 첫 화면인 서버 목록에서도 연다. */}
+      {/* 실행 기록(내부 분석용, 사용자가 동의했을 때만) 설정 — 첫 화면인 서버 목록에서도 연다. */}
       <Stack.Screen name="telemetry" options={{ title: '실행 기록' }} />
 
       {/* 로그인 전에만 */}

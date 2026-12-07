@@ -33,7 +33,7 @@ import {
 export { TELEMETRY_ITEMS, TELEMETRY_NOT_RECORDED } from './pure/telemetry';
 
 /**
- * 실행 기록(텔레메트리) — 학교 데이터 분석 과제용. 동의한 기기에서만, 실행 1회를 telemetry.csv 1행으로 남긴다.
+ * 실행 기록(텔레메트리) — 내부 분석용. 동의한 기기에서만, 실행 1회를 telemetry.csv 1행으로 남긴다.
  * 네트워크로는 아무것도 보내지 않는다. 사용자가 「실행 기록」 화면의 내보내기로 직접 꺼내 전달한다.
  *
  *   측정   1초마다: 그 1초의 fps(requestAnimationFrame 으로 센 프레임), 메모리 한 번, 화면에 보이던 시간
