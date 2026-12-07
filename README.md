@@ -1,15 +1,72 @@
-# ListUp
+<p align="center">
+  <img src="app/assets/icon.png" width="88" alt="ListUp 아이콘">
+</p>
 
-컴팩트한 공용 클라우드 시스템 — 초대 코드 하나로 남의 저장소에 참여하고, 파일을 나누고,
-바꾸고 싶은 것이 있으면 **변경 제안**을 올려 검토를 받는 파일 공유 협업 플랫폼입니다.
-모바일(iOS/Android)과 PC(웹)에서 같은 코드베이스로 동작합니다.
+<h1 align="center">ListUp</h1>
 
-> git 의 협업 방식(제안 → 리뷰 → 병합)을 가져오되, 대상은 코드가 아니라 **파일**입니다.
-> 브랜치·머지 커맨드를 몰라도 쓸 수 있도록 개념을 줄였습니다.
+<p align="center">
+  <b>내 PC 를 서버 삼아, 초대한 사람끼리 파일을 나누는 작은 공용 클라우드</b><br>
+  고치고 싶은 파일은 <b>변경 제안</b>으로 — 주인이 확인한 뒤에만 반영됩니다.
+</p>
+
+<p align="center">
+  <a href="https://github.com/yh-yeop/ListUp/releases/latest"><img alt="최신 릴리즈" src="https://img.shields.io/github/v/release/yh-yeop/ListUp?label=%EC%B5%9C%EC%8B%A0&color=2563eb"></a>
+  <a href="https://github.com/yh-yeop/ListUp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yh-yeop/ListUp/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-555"></a>
+  <img alt="Windows · Android · 웹" src="https://img.shields.io/badge/Windows%20%C2%B7%20Android%20%C2%B7%20%EC%9B%B9-%EC%A7%80%EC%9B%90-0a7f5a">
+</p>
+
+<p align="center">
+  <a href="https://github.com/yh-yeop/ListUp/releases/latest"><b>내려받기</b></a> ·
+  <a href="#3분-만에-시작하기">3분 만에 시작하기</a> ·
+  <a href="#자세히--무엇을-할-수-있나">기능 전체</a> ·
+  <a href="docs/ARCHITECTURE.md">설계</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/files.png" width="820" alt="저장소 파일 화면 — 폴더·파일 목록과 올리기·변경 제안 버튼">
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/mobile-repos.png" width="230" alt="폰 — 내 저장소 목록"><br><sub>내 저장소</sub></td>
+    <td align="center"><img src="docs/images/mobile-files.png" width="230" alt="폰 — 저장소 파일"><br><sub>파일</sub></td>
+    <td align="center"><img src="docs/images/mobile-proposal.png" width="230" alt="폰 — 변경 제안 검토"><br><sub>변경 제안 검토</sub></td>
+  </tr>
+</table>
+
+## 왜 ListUp 인가
+
+동아리 사진, 졸업 작품 원본, 가족 사진처럼 **아는 사람 몇 명과 계속 주고받는 파일**을 위해 만들었습니다.
+메신저로 보내면 흩어지고, 클라우드는 요금·용량이 걸리고, git 은 배우기 어렵습니다.
+
+- **내 PC 가 서버** — PC 앱에서 「서버 켜기」 한 번이면 됩니다. 파일은 내 디스크에 있고, 외부 서비스·구독이 없습니다.
+  밖에서 들어오는 주소는 Tailscale Funnel·Cloudflare 터널로 앱이 열어 줍니다.
+- **초대 코드 · 링크 · QR 로 참여** — 열람/편집 권한, 기간, 인원을 정해 보냅니다. 받은 사람은 링크만 누르면 됩니다.
+- **변경 제안** — 열람 권한만 있어도 "이 파일 이렇게 고쳐 주세요"를 올릴 수 있고, 편집자가 보고 반영하거나 닫습니다.
+  git 의 제안 → 리뷰 → 병합을 브랜치·명령어 없이 파일에 그대로 가져왔습니다.
+- **지난 시점이 그대로 남음** — 모든 변경이 스냅샷으로 남아 예전 파일을 받을 수 있고, 지우거나 옮긴 직후에는 **되돌리기** 한 번.
+- **큰 파일도 끝까지** — 한 파일 2GB, 조각으로 올려 끊기면 이어서. 폴더째 올리고 zip 으로 받습니다.
+- **혼자서도 해결** — 비밀번호를 잊으면 복구 코드로, 접속이 안 되면 「연결 문제 해결」이 원인을 짚어 줍니다.
+- **AI 에게도** — MCP 서버를 붙이면 Claude 같은 AI 가 저장소를 읽고 변경 제안을 올립니다(반영은 사람이).
+
+<p align="center">
+  <img src="docs/images/proposal.png" width="720" alt="변경 제안 화면 — 바뀌는 파일, 저장소에 반영 버튼, 의견">
+</p>
+
+## 3분 만에 시작하기
+
+1. [Releases](https://github.com/yh-yeop/ListUp/releases/latest) 에서 `listup-<버전>-windows-setup.exe` 를 받아 설치합니다
+   (코드 서명이 없어 "PC 보호" 경고가 뜨면 **추가 정보 → 실행**).
+2. 서버 목록 맨 위 **이 PC 에서 서버 열기 → 서버 켜기**. 체크리스트대로 밖에서 들어오는 주소를 켜고 내 계정을 만듭니다.
+3. **새 저장소**를 만들고 파일을 끌어다 놓은 뒤, **초대** 탭에서 링크(또는 QR)를 만들어 보냅니다.
+   받은 사람은 PC 앱·안드로이드 앱(`…-android.apk`)·웹 브라우저 중 편한 것으로 들어옵니다.
+
+명령줄 서버, 소스에서 빌드하기, 고정 주소 같은 자세한 길은 아래 [실행하기](#실행하기)에 있습니다.
 
 ---
 
-## 무엇을 할 수 있나
+## 자세히 — 무엇을 할 수 있나
 
 | 하고 싶은 일 | 방법 |
 | --- | --- |
