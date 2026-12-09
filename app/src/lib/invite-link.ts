@@ -23,23 +23,8 @@ export function appLinkFor(serverUrl: string, code: string): string {
   return `listup://join?server=${encodeURIComponent(serverUrl)}&code=${encodeURIComponent(code)}`;
 }
 
-/**
- * 같은 네트워크 안에서만 닿는 주소인지 — 공유기 안 주소(192.168.x, 10.x, 172.16–31.x),
- * 이 기기(localhost·127.x), `.local`. 밖에 있는 사람에게 이런 주소로 링크를 보내면 열리지 않는다.
- */
-export function isLocalNetworkAddress(url: string): boolean {
-  let host: string;
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    return false;
-  }
-  if (host === 'localhost' || host.endsWith('.local')) return true;
-  const parts = host.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n))) return false;
-  const [a, b] = parts;
-  return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
-}
+// 같은 네트워크 안에서만 닿는 주소인지는 주소 전환(pure/server-address.ts)도 써서 거기 둔다.
+export { isLocalNetworkAddress } from './pure/server-address';
 
 // 들고 가는 초대 코드(서버와 함께)는 node 에서 시험하려고 pure 로 뺐다.
 export {

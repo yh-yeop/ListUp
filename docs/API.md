@@ -38,10 +38,10 @@ Authorization: Bearer <token>
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| GET | `/health` | 로그인 없이. `{ok, time, maxUploadBytes, maxRepoBytes, apiVersion, apiLevel, version, serverName}` |
+| GET | `/health` | 로그인 없이. `{ok, time, maxUploadBytes, maxRepoBytes, apiVersion, apiLevel, version, serverName, instanceId}` |
 
 ```json
-{ "ok": true, "time": 1789355589634, "maxUploadBytes": 2147483648, "maxRepoBytes": 10737418240, "apiVersion": 1, "apiLevel": 6, "version": "1.10.0", "serverName": "우리집 음악서버" }
+{ "ok": true, "time": 1789355589634, "maxUploadBytes": 2147483648, "maxRepoBytes": 10737418240, "apiVersion": 1, "apiLevel": 8, "version": "1.12.0", "serverName": "우리집 음악서버", "instanceId": "3f9c1a7b2e4d5f60" }
 ```
 
 - **`apiVersion`** — API 호환 버전(`shared` 의 `API_VERSION`). 서버와 앱이 서로 알아듣지 못하게
@@ -58,7 +58,9 @@ Authorization: Bearer <token>
   6 = 1.10.0 (health 의 `maxRepoBytes`, 나눠 올리기 complete 멱등 — 같은 사용자가 10분 안에 다시 부르면 같은 blob,
   조각별 해시 이어 계산 — 수준 5 이하 서버에서는 앱이 용량 사전 검사만 건너뛴다),
   7 = 1.11.0 (복구 코드 `/auth/recovery-codes`·코드만으로 `/auth/reset`, 여러 파일 커밋의 `expect` — 수준 6 이하
-  서버에서는 앱이 복구 코드 카드에 "서버 업데이트 필요"를 보이고, `expect` 는 무시된다).
+  서버에서는 앱이 복구 코드 카드에 "서버 업데이트 필요"를 보이고, `expect` 는 무시된다),
+  8 = 1.12.0 (기기 연결 `/auth/device-links`, 내 파일함 `POST /inbox`·저장소의 `personal`·메모 `/inbox/notes`,
+  health 의 `instanceId` — 수준 7 이하 서버에서는 앱이 기기 연결·내 파일함·메모를 숨기고 주소 자동 전환을 하지 않는다).
   **필드가 없는 서버(1.1.0 까지)는 `1`** 입니다.
 - `version` — 서버 버전(`server/package.json`). 사람에게 보여주는 용도이고 호환 판단에는 쓰지 않습니다.
 - `maxUploadBytes` — 파일 하나의 업로드 한도. 앱이 올리기 전에 검사합니다.
@@ -67,6 +69,10 @@ Authorization: Bearer <token>
 - `serverName` — 서버 주인이 붙인 이름(`LISTUP_SERVER_NAME`, PC 앱은 관리 화면의 *서버 이름*). 정하지
   않았으면 `null`. 앱은 서버를 더할 때(연결 확인·초대 링크) 비어 있는 이름 칸에 넣습니다. 1.3.0 까지의
   서버에는 이 필드가 없습니다. 기능이 아니라 표시용이라 `apiLevel` 은 그대로입니다.
+- `instanceId` — 이 서버를 가리키는 16자 16진수. 주소가 달라도(공유기 안 주소·터널 주소) 같은 서버면 같고,
+  재시작·업데이트에도 그대로입니다. 인증 비밀(`LISTUP_AUTH_SECRET`)에서 한 방향(HMAC-SHA-256)으로 만들어 비밀이
+  아니며, 인증 비밀을 바꾸면 함께 바뀝니다. 앱은 한 서버의 주소를 여럿 기억했다가 바꿔 붙기 전에 이 값을 견줍니다 —
+  같은 주소에 다른 서버가 있을 때 토큰을 보내지 않게. `apiLevel` 8 미만 서버에는 없고, 그때 앱은 주소를 바꿔 붙지 않습니다.
 
 ---
 
@@ -84,6 +90,9 @@ Authorization: Bearer <token>
 | POST | `/auth/recovery-codes` | `{currentPassword}` → `{codes, createdAt}` (201). 새 묶음 10개, 이전 것은 모두 무효. **수준 7** |
 | POST | `/auth/logout` | 이 요청에 쓴 토큰을 끊는다 → `{ok}`. **수준 5** |
 | POST | `/auth/logout-others` | 다른 기기 모두 로그아웃 → `{token}`(이 기기가 이어 쓸 새 토큰). **수준 5** |
+| POST | `/auth/device-links` | 기기 연결 코드를 만든다 → `{id, code, expiresAt}` (201). **수준 8** |
+| GET | `/auth/device-links/:id` | 만든 사람만 — `{status, expiresAt}`, `status` 는 `pending`·`used`·`expired`. 남의 것·없는 것은 404. **수준 8** |
+| POST | `/auth/device-links/redeem` | `{code}` → `{token, user}` — 로그인 없이. **수준 8** |
 
 ### 로그아웃
 
@@ -147,6 +156,21 @@ npm run reset-password -- --find 홍  # 아이디를 잊은 사람 — 이름·�
   쓰이지 않음). 각 코드는 한 번만, 성공하면 운영자 코드와 같이 토큰 세대를 올리고 응답에 남은 수(`recoveryCodesLeft`)를 줍니다.
 - 운영자 코드(10자)를 `email` 없이 보내면 `400` "아이디와 함께" — 모양 검사라 실패로 세지 않습니다.
 
+### 기기 연결 (`/auth/device-links`, 수준 8)
+
+로그인한 기기(PC)가 코드를 만들어 QR 로 보여 주고, 다른 기기(폰)가 그 코드로 **같은 계정의 토큰**을 받습니다 —
+폰에서 주소·아이디·비밀번호를 치지 않습니다.
+
+- `POST /auth/device-links` — 코드는 32바이트 무작위(base64url 43자)이고 **2분**(`DEVICE_LINK_TTL_MS`) 동안 **한 번** 씁니다.
+  원문은 이 응답에만 있고 DB(`device_links`)에는 SHA-256 만 둡니다. 새로 만들면 그 사람의 아직 쓰지 않은 앞의 코드는
+  지워집니다(화면에 떠 있는 QR 하나만 산다). 비밀번호는 다시 묻지 않습니다.
+- `GET /auth/device-links/:id` — 만든 기기가 "다른 기기가 연결했는지" 묻습니다. 쓴 코드는 만료 시각이 지나도 `used` 입니다.
+  만든 사람이 아니면 `404`. 만료 10분 뒤에는 GC 가 지우므로 그 뒤에도 `404` 입니다.
+- `POST /auth/device-links/redeem` — 응답은 로그인과 같습니다. 토큰은 그 사람의 **지금 토큰 세대**로 발급하므로
+  「다른 기기 모두 로그아웃」·비밀번호 변경으로 끊깁니다. 같은 코드를 동시에 여러 번 보내도 하나만 됩니다.
+- 없는 코드·이미 쓴 코드·만료·모양이 아닌 값은 모두 같은 `400`(`bad_request`) 입니다 — `401` 은 앱이 세션 만료로
+  해석하기 때문입니다. 시도는 로그인과 **같은 제한**으로 IP 마다 세어 `429` 로 막고, 성공하면 기록이 지워집니다.
+
 ---
 
 ## 저장소
@@ -168,6 +192,25 @@ npm run reset-password -- --find 홍  # 아이디를 잊은 사람 — 이름·�
 | GET | `/repos/:repoId/trash` | viewer | 휴지통 — 지워서 지금 없는 파일, 최근 것부터 500개. `{entries:[{path, name, snapshotId, beforeSnapshotId, message, deletedAt, deletedBy, blobHash, size, mimeType}]}`. 이름 바꾸기·옮기기, 다시 생긴 경로는 빠지고 같은 경로는 마지막 삭제만. **1.5.0+** |
 
 - 멤버를 내보내거나 viewer 로 강등하면 **그 사람이 만든 초대는 함께 회수**됩니다.
+- 저장소 요약의 `personal: true` 는 **내 파일함**이라는 뜻입니다(아래, 수준 8). 보통 저장소에는 이 필드가 없습니다.
+
+### 내 파일함과 메모 (`/inbox`, 수준 8)
+
+사람마다 하나인 개인 저장소와 짧은 글 — PC 와 폰 사이로 파일·글·링크를 "나에게 보내는" 곳입니다.
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| POST | `/inbox` | 내 파일함을 돌려준다 `{repo}` — 없으면 만들고 `201`, 있으면 `200`. 여러 번 불러도 하나 |
+| GET | `/inbox/notes` | 내 메모 `{notes:[{id, body, createdAt}]}`, 최근 것부터 |
+| POST | `/inbox/notes` | `{body}` → `{note}` (201). 앞뒤 공백을 뗀 1~4000자 |
+| DELETE | `/inbox/notes/:noteId` | `{ok}`. 내 메모가 아니면 404 |
+
+- 내 파일함은 보통 저장소와 같습니다 — `/repos` 목록에 나오고(`personal: true`), 파일·이력·휴지통·제안 API 를 그대로 씁니다.
+  이름은 `내 파일함`(`INBOX_REPO_NAME`), 만든 사람이 owner 입니다.
+- **서버가 막는 것**: 초대 만들기(`POST /repos/:repoId/invites` → `400`), 소유권 넘기기(`POST /repos/:repoId/transfer` → `409`).
+  이름 바꾸기와 삭제는 됩니다 — 지운 뒤 `POST /inbox` 를 부르면 빈 파일함을 새로 만듭니다(id 가 바뀜).
+- 메모는 본인만 봅니다(파일함과 따로라 파일함을 지워도 남습니다). 한 사람에 200개(`MAX_INBOX_NOTES`)까지이고,
+  넘치면 오래된 것부터 지웁니다. 빈 글·4000자(`MAX_NOTE_LENGTH`) 초과는 `400`.
 
 ### 활동 기록 (`events`)
 
@@ -335,6 +378,7 @@ POST /api/repos/:repoId/files/commit
 | POST | `/invites/:code/join` | 로그인 | 참여 |
 
 - `role` 은 `viewer`(기본) 또는 `editor`. **`owner` 는 줄 수 없습니다.**
+- 내 파일함(`personal`)에는 초대를 만들 수 없습니다(`400`).
 - 코드는 소문자·하이픈·공백을 섞어 보내도 됩니다 (`abcde-12345` → `ABCDE12345`).
 - 미리보기는 저장소 이름·소유자·멤버 수·파일 수와 `currentRole`(이미 멤버면 그 역할, 로그인하지 않았으면 `null`)을 줍니다.
   수준 5 부터는 로그인하지 않아도 보여 줍니다 — 초대 링크를 연 사람이 어떤 저장소인지 보고 가입하게. 수준 4 이하 서버는 401.

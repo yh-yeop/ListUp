@@ -92,7 +92,9 @@ export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext
   app.post('/repos/:repoId/invites', async (req, reply) => {
     const user = requireUser(req);
     const { repoId } = req.params as { repoId: string };
-    const { role: creatorRole } = requireAccess(db, repoId, user.id, 'editor');
+    const { repo, role: creatorRole } = requireAccess(db, repoId, user.id, 'editor');
+    // 내 파일함은 혼자 쓰는 곳이다 — 앱이 단추를 숨겨도 서버가 막는다.
+    if (repo.personal_of) throw badRequest('내 파일함에는 다른 사람을 초대할 수 없습니다.');
     const input = body(req);
 
     const role = input.role === undefined ? 'viewer' : input.role;

@@ -1,8 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, View } from 'react-native';
-import { ROLE_LABEL, formatBytes, formatRelativeTime, type MyProposal, type RepoSummary } from '@listup/shared';
+import {
+  INBOX_REPO_NAME,
+  ROLE_LABEL,
+  formatBytes,
+  formatRelativeTime,
+  type MyProposal,
+  type RepoSummary,
+} from '@listup/shared';
 import {
   Badge,
   Body,
@@ -18,7 +25,8 @@ import {
   Screen,
   Title,
 } from '../src/components/ui';
-import { ApiError, api } from '../src/api/client';
+import { ApiError, api, getServerLimits } from '../src/api/client';
+import { inboxHasNew, inboxSeenKeyFor, readInboxSeen, type InboxSeen } from '../src/lib/inbox-seen';
 import { REPO_SEARCH_MIN, searchRepos } from '../src/lib/search';
 import { useAsync } from '../src/lib/useAsync';
 import { useAuth } from '../src/state/auth';
@@ -28,7 +36,7 @@ import { fontSize, spacing, useTheme } from '../src/theme';
 
 export default function ReposScreen() {
   const { colors } = useTheme();
-  const { user } = useAuth();
+  const { user, activeServer } = useAuth();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -45,9 +53,34 @@ export default function ReposScreen() {
       return null;
     }
   }, []);
-  const repos = state.data ?? [];
+  // 내 파일함(개인 저장소)은 맨 위 카드로 따로 보이고 아래 목록에서는 뺀다 — 찾기 · 빈 목록 안내도 나머지만 센다.
+  const inbox = (state.data ?? []).find((repo) => repo.personal) ?? null;
+  const repos = (state.data ?? []).filter((repo) => !repo.personal);
   const searchable = repos.length >= REPO_SEARCH_MIN;
   const shown = searchable ? searchRepos(repos, query) : repos;
+
+  // 아직 만들지 않았어도 내 파일함이 있는 서버(API_LEVEL 8)면 카드를 보인다 — 누르면 /inbox 가 만든다.
+  // 수준을 모르면(옛 서버 · 닿지 못함) 숨긴다.
+  const level = useAsync(async () => (await getServerLimits()).apiLevel, []);
+  const inboxAvailable = inbox !== null || (level.data ?? 0) >= 8;
+
+  // 이 기기가 내 파일함을 마지막으로 본 시각(lib/inbox-seen.ts) — 그 뒤에 바뀌었으면 카드에 「새로 옴」.
+  // 목록을 새로 받을 때마다(내 파일함에 다녀온 뒤 포함) 다시 읽는다.
+  const seenKey = inboxSeenKeyFor(activeServer?.id, user?.id, inbox?.id);
+  const [inboxSeen, setInboxSeen] = useState<InboxSeen | null>(null);
+  useEffect(() => {
+    if (!seenKey) {
+      setInboxSeen(null);
+      return;
+    }
+    let cancelled = false;
+    void readInboxSeen(seenKey).then((seen) => {
+      if (!cancelled) setInboxSeen(seen);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [seenKey, state.data]);
 
   // 다른 화면에서 저장소를 만들거나 나간 뒤 돌아오면 목록을 갱신한다.
   // 처음 포커스는 useAsync 의 첫 요청과 겹치므로 건너뛴다.
@@ -164,6 +197,10 @@ export default function ReposScreen() {
         />
       </Row>
 
+      {!state.loading && !state.error && inboxAvailable ? (
+        <InboxCard inbox={inbox} hasNew={inbox !== null && inboxHasNew(inbox.updatedAt, inboxSeen)} />
+      ) : null}
+
       {mine.data && mine.data.length > 0 ? <MyProposalsLink proposals={mine.data} /> : null}
 
       {creating ? (
@@ -271,6 +308,54 @@ function MyProposalsLink({ proposals }: { proposals: MyProposal[] }) {
         </Row>
       </Card>
     </Pressable>
+  );
+}
+
+/**
+ * 맨 위에 늘 붙어 있는 내 파일함 — PC 와 폰 사이에 파일을 주고받는 나만의 자리. 아직 없으면(`inbox` 가 null)
+ * /inbox 가 만들어서 연다. 「내 기기 연결」은 카드를 여는 버튼 밖에 둔다(버튼 안의 버튼은 웹에서 누를 수 없다).
+ */
+function InboxCard({ inbox, hasNew }: { inbox: RepoSummary | null; hasNew: boolean }) {
+  const { colors } = useTheme();
+
+  return (
+    <Card style={{ gap: spacing.md, borderColor: colors.accent }}>
+      <Pressable
+        onPress={() => router.push(inbox ? `/repo/${inbox.id}` : '/inbox')}
+        accessibilityRole="button"
+        accessibilityLabel={hasNew ? '내 파일함 열기, 새로 옴' : '내 파일함 열기'}
+        style={({ pressed }) => ({ gap: spacing.sm, opacity: pressed ? 0.85 : 1 })}
+      >
+        <Row style={{ justifyContent: 'space-between' }}>
+          <Row gap={spacing.sm} style={{ flex: 1 }}>
+            <Ionicons name="file-tray-full" size={20} color={colors.accent} />
+            <Body numberOfLines={1} style={{ fontWeight: '600', flex: 1, fontSize: fontSize.lg }}>
+              {INBOX_REPO_NAME}
+            </Body>
+          </Row>
+          <Row gap={spacing.xs}>
+            {hasNew ? <Badge label="새로 옴" tone="accent" /> : null}
+            <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+          </Row>
+        </Row>
+        {inbox ? (
+          <Row gap={spacing.md} wrap>
+            <Caption>파일 {inbox.fileCount}개</Caption>
+            <Caption>{formatBytes(inbox.totalSize)}</Caption>
+            <Caption>{formatRelativeTime(inbox.updatedAt)} 업데이트</Caption>
+          </Row>
+        ) : (
+          <Caption>내 PC 와 폰 사이에 파일 · 글을 바로 주고받는 나만의 자리입니다. 나만 봅니다.</Caption>
+        )}
+      </Pressable>
+      <Button
+        label="내 기기 연결"
+        icon="qr-code-outline"
+        variant="secondary"
+        compact
+        onPress={() => router.push('/link-device')}
+      />
+    </Card>
   );
 }
 

@@ -77,6 +77,11 @@ export interface RepoSummary extends Repo {
   totalSize: number;
   memberCount: number;
   openProposalCount: number;
+  /**
+   * 내 파일함인지 — 사람마다 하나인 개인 저장소(`POST /inbox`). 초대·소유권 넘기기를 서버가 막는다.
+   * 보통 저장소와 API_LEVEL 8 미만 서버에는 없다.
+   */
+  personal?: boolean;
 }
 
 export interface Member {
@@ -499,6 +504,43 @@ export interface ResetPasswordResponse {
 }
 
 // ---------------------------------------------------------------------------
+// 기기 연결 · 내 파일함 (API_LEVEL 8)
+// ---------------------------------------------------------------------------
+
+/**
+ * 기기 연결 코드의 수명. 로그인한 기기(PC)가 만들어 QR 로 보여 주고, 다른 기기(폰)가 그 코드로 같은 계정의
+ * 토큰을 받는다 — 주소·비밀번호를 치지 않는다. 한 번만 쓰고, 새로 만들면 앞의 것은 못 쓴다.
+ */
+export const DEVICE_LINK_TTL_MS = 2 * 60 * 1000;
+
+/** POST /auth/device-links — 원문 코드는 이 응답에만 있다(서버는 해시만 둔다). */
+export interface DeviceLinkIssued {
+  id: string;
+  code: string;
+  expiresAt: number;
+}
+
+/** GET /auth/device-links/:id — 만든 사람이 "다른 기기가 연결했는지" 물을 때. */
+export interface DeviceLinkStatus {
+  status: 'pending' | 'used' | 'expired';
+  expiresAt: number;
+}
+
+/** 내 파일함의 저장소 이름. */
+export const INBOX_REPO_NAME = '내 파일함';
+
+/** 내 파일함의 메모 한 줄 — 글·링크를 나에게 보낸 것. 본인만 본다. */
+export interface InboxNote {
+  id: string;
+  body: string;
+  createdAt: number;
+}
+
+export const MAX_NOTE_LENGTH = 4000;
+/** 한 사람이 두는 메모 수. 넘치면 오래된 것부터 지운다. */
+export const MAX_INBOX_NOTES = 200;
+
+// ---------------------------------------------------------------------------
 // 업로드 제한
 // ---------------------------------------------------------------------------
 
@@ -567,11 +609,15 @@ export const API_VERSION = 1;
  *   없는 서버(404)에서는 앱이 복구 코드 카드에 "서버 업데이트 필요"를 보이고, 재설정은 운영자 코드로만 된다.
  *   여러 파일 커밋의 `expect`(그 경로가 이 내용일 때만 반영, 어긋나면 409 `details.stale`) — 옛 서버는 무시하므로
  *   앱의 여러 개 옮기기·지우기가 예전처럼(목록을 본 뒤 바뀐 것을 모르고) 반영될 뿐이다.
+ * - 8: 기기 연결(`/auth/device-links` — 로그인한 기기가 만든 일회용 코드로 다른 기기가 같은 계정에 들어온다),
+ *   내 파일함(`POST /inbox` — 사람마다 하나인 개인 저장소, 저장소의 `personal`)과 메모(`/inbox/notes`),
+ *   health 의 `instanceId`(주소가 달라도 같은 서버인지 — 앱이 집·밖 주소를 바꿔 붙을 때 확인).
+ *   없는 서버에서는 앱이 기기 연결·내 파일함·메모를 숨기고, 주소 자동 전환을 하지 않는다.
  *
  * API_VERSION 을 올리지 않은 이유: 옛 앱(1.1.0)은 API_VERSION 이 같아야만 들어가서, 올리면 멀쩡히
  * 쓸 수 있는 새 서버에서 옛 앱이 모두 막힌다.
  */
-export const API_LEVEL = 7;
+export const API_LEVEL = 8;
 
 /** 이 앱이 쓰는 기능이 있는 가장 낮은 서버 API_LEVEL. 앱의 업로드·내려받기가 수준 2 를 쓴다. */
 export const REQUIRED_SERVER_API_LEVEL = 2;
@@ -592,6 +638,11 @@ export interface HealthResponse {
   version: string;
   /** 서버 주인이 붙인 이름(LISTUP_SERVER_NAME). 정하지 않았으면 null, 1.3.0 까지의 서버에는 없다. */
   serverName?: string | null;
+  /**
+   * 이 서버를 가리키는 값 — 주소가 달라도(공유기 안 주소·터널 주소) 같으면 같은 서버다. 비밀이 아니다
+   * (인증 비밀에서 한 방향으로 만든다). 앱이 기억해 둔 다른 주소로 바꿔 붙기 전에 견준다. API_LEVEL 8 미만 서버에는 없다.
+   */
+  instanceId?: string;
 }
 
 // ---------------------------------------------------------------------------

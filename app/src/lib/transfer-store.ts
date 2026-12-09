@@ -196,6 +196,11 @@ export function abortAllTransfers(reason: 'unauthorized' | 'target' = 'target'):
   notify(title, message);
 }
 
+/** 진행 중인 전송이 있는지 — 같은 서버의 다른 주소로 바꿔 붙어도 되는지 볼 때 쓴다(state/auth). */
+export function hasRunningTransfers(): boolean {
+  return [...controllers.values()].some((controller) => !controller.signal.aborted);
+}
+
 // 서버가 바뀌거나 토큰이 사라지면(로그아웃·401 로 세션 끊김) 옛 서버의 전송을 이어 가지 않는다.
 // 판정은 pure/transfer-report 의 transferStopReason — 같은 서버에서 토큰만 갈아 끼운 것은 이어 간다.
 onApiTargetChange((change) => {

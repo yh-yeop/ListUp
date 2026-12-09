@@ -29,6 +29,16 @@ export interface ServerEntry {
    * 계정으로 들어갈 길을 남긴다. 다시 로그인하면 꺼진다.
    */
   signedOut: boolean;
+  /**
+   * 같은 서버의 다른 주소(공유기 안 주소·터널 주소) — 기기 연결 QR 이 함께 건넨다. 지금 주소(url)가 안 닿으면
+   * 이 가운데 닿는 것으로 바꿔 붙는다(lib/pure/server-address.ts). 없으면 주소는 하나뿐이다.
+   */
+  altUrls?: string[];
+  /**
+   * 서버가 health 로 알려 준 식별값. 다른 주소로 바꿔 붙기 전에 "정말 같은 서버인지" 이 값으로 견준다 —
+   * 주소만 같은 남의 서버에 토큰을 보내지 않게. 모르면(옛 서버·직접 더한 서버) 주소를 바꾸지 않는다.
+   */
+  instanceId?: string | null;
 }
 
 export interface ServerStore {
@@ -78,6 +88,19 @@ function readEntry(value: unknown): ServerEntry | null {
     user: readUser(raw.user),
     lastUsedAt: typeof raw.lastUsedAt === 'number' ? raw.lastUsedAt : null,
     signedOut: raw.signedOut === true,
+    ...readAddresses(raw),
+  };
+}
+
+/** 다른 주소·식별값은 있을 때만 싣는다 — 없는 항목의 모양은 예전 그대로다. */
+function readAddresses(raw: Record<string, unknown>): Pick<ServerEntry, 'altUrls' | 'instanceId'> {
+  const alts = Array.isArray(raw.altUrls)
+    ? raw.altUrls.filter((item): item is string => typeof item === 'string' && /^https?:\/\//i.test(item))
+    : [];
+  const instanceId = typeof raw.instanceId === 'string' && raw.instanceId ? raw.instanceId : null;
+  return {
+    ...(alts.length > 0 ? { altUrls: alts } : {}),
+    ...(instanceId ? { instanceId } : {}),
   };
 }
 

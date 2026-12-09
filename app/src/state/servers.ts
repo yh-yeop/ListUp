@@ -3,6 +3,12 @@ import { API_VERSION, REQUIRED_SERVER_API_LEVEL, type HealthResponse } from '@li
 import { DEFAULT_API_BASE_URL, IS_CLIENT_BUILD } from '../api/client';
 import { Platform } from 'react-native';
 import { firstReachable, isMixedContentBlocked, serverUrlCandidates } from '../lib/pure/server-url';
+import {
+  chooseAddress,
+  decidedEarly,
+  entryAddresses,
+  type AddressProbe,
+} from '../lib/pure/server-address';
 import type { UnreachableReason } from '../lib/pure/troubleshoot';
 import {
   DEFAULT_SERVER_ID,
@@ -94,7 +100,7 @@ export function normalizeServerUrl(raw: string): string | null {
  * - server-older / app-older: 닿았지만 API 버전이 달라, 또는 서버에 이 앱이 쓰는 기능이 없어 들어갈 수 없다
  */
 export type ServerCheck =
-  | { status: 'ok'; version: string | null; name: string | null }
+  | { status: 'ok'; version: string | null; name: string | null; /** 서버 식별값(API_LEVEL 8). 옛 서버는 null. */ instanceId: string | null }
   /** reason·httpStatus 는 연결 문제 해결 화면이 무엇을 확인할지 고르는 데 쓴다(lib/pure/troubleshoot.ts). */
   | { status: 'unreachable'; reason?: UnreachableReason; httpStatus?: number }
   | { status: 'server-older' | 'app-older'; version: string | null };
@@ -106,13 +112,17 @@ export type ServerCheck =
  * signal 은 결과가 더 필요 없어졌을 때 확인을 끊는 데 쓴다(resolveServer) — 끊기면 unreachable(network)로
  * 끝나지만 부른 쪽이 이미 버린 결과다. (Hermes 에 AbortSignal.any 가 없어 리스너로 잇는다.)
  */
-export async function checkServer(url: string, signal?: AbortSignal): Promise<ServerCheck> {
+export async function checkServer(
+  url: string,
+  signal?: AbortSignal,
+  timeoutMs: number = HEALTH_TIMEOUT_MS,
+): Promise<ServerCheck> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, HEALTH_TIMEOUT_MS);
+  }, timeoutMs);
   const stop = () => controller.abort();
   if (signal?.aborted) stop();
   else signal?.addEventListener('abort', stop);
@@ -141,7 +151,8 @@ export async function checkServer(url: string, signal?: AbortSignal): Promise<Se
     if (apiLevel < REQUIRED_SERVER_API_LEVEL) return { status: 'server-older', version };
     // 주인이 정한 서버 이름 — 1.3.0 까지의 서버에는 없다.
     const name = typeof body.serverName === 'string' && body.serverName.trim() ? body.serverName.trim() : null;
-    return { status: 'ok', version, name };
+    const instanceId = typeof body.instanceId === 'string' && body.instanceId ? body.instanceId : null;
+    return { status: 'ok', version, name, instanceId };
   } catch {
     return { status: 'unreachable', reason: 'network' };
   } finally {
@@ -183,6 +194,72 @@ export async function resolveServer(raw: string): Promise<{ url: string; check: 
   } finally {
     rest.abort();
   }
+}
+
+/** 주소를 바꿔 붙을지 볼 때 주소 하나를 기다리는 시간 — 안 닿는 공유기 안 주소 때문에 오래 서 있지 않게 짧다. */
+const ADDRESS_PROBE_TIMEOUT_MS = 3_000;
+/** 지금 주소가 닿은 뒤 공유기 안 주소의 답을 더 기다리는 시간. */
+const ADDRESS_GRACE_MS = 700;
+
+/**
+ * 이 서버의 주소들(지금 주소 + 기억해 둔 다른 주소)을 한꺼번에 확인해, 바꿔 붙을 주소를 돌려준다.
+ * 바꿀 까닭이 없으면 null. 고르는 규칙은 chooseAddress(lib/pure/server-address.ts) — 식별값이 같은 서버만.
+ *
+ * 다른 주소가 없거나 식별값을 모르면(옛 서버·직접 더한 서버) 아무것도 확인하지 않는다.
+ * 공유기 안 주소가 닿으면 바로, 다른 주소만 닿았으면 잠깐(ADDRESS_GRACE_MS) 더 기다렸다가 정한다 —
+ * 밖에서 앱을 열 때 안 닿는 집 주소의 시간 초과를 다 기다리지 않는다.
+ */
+export async function pickServerAddress(entry: ServerEntry): Promise<string | null> {
+  const expected = entry.instanceId;
+  if (isDefaultServer(entry) || !expected) return null;
+  const urls = entryAddresses(entry).filter((url) => !blockedHere(url));
+  if (urls.length < 2) return null;
+
+  const stopRest = new AbortController();
+  const probes: AddressProbe[] = [];
+  let finish: () => void = () => undefined;
+  const settled = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let grace: ReturnType<typeof setTimeout> | null = null;
+  let left = urls.length;
+  for (const url of urls) {
+    void checkServer(url, stopRest.signal, ADDRESS_PROBE_TIMEOUT_MS).then((check) => {
+      const reachable = check.status === 'ok';
+      const sameServer = reachable && check.instanceId === expected;
+      probes.push({ url, reachable, sameServer });
+      left -= 1;
+      if (left === 0 || decidedEarly(probes)) finish();
+      else if (sameServer && !grace) grace = setTimeout(finish, ADDRESS_GRACE_MS);
+    });
+  }
+  await settled;
+  if (grace) clearTimeout(grace);
+  stopRest.abort();
+  return chooseAddress(entry.url, probes);
+}
+
+/**
+ * 처음 보는 서버의 주소 후보들 가운데 들어갈 주소를 고른다(기기 연결) — 공유기 안 주소가 닿으면 그쪽, 아니면 닿는 첫 주소.
+ * 하나도 못 들어가면 첫 주소의 확인 결과를 그대로 준다(화면이 이유를 보여 준다).
+ */
+export async function resolveLinkAddress(urls: readonly string[]): Promise<{ url: string; check: ServerCheck } | null> {
+  const candidates = urls.filter((url) => !blockedHere(url));
+  if (candidates.length === 0) {
+    return urls.length > 0 ? { url: urls[0], check: { status: 'unreachable', reason: 'network' } } : null;
+  }
+  const checks = await Promise.all(candidates.map((url) => checkServer(url, undefined, ADDRESS_PROBE_TIMEOUT_MS)));
+  const ok = candidates.map((url, index) => ({ url, check: checks[index] })).filter((item) => item.check.status === 'ok');
+  // 주소마다 다른 서버가 답하면(식별값이 다르면) 링크가 가리킨 첫 주소의 서버만 본다.
+  const first = ok[0];
+  if (!first) return { url: candidates[0], check: checks[0] };
+  const id = first.check.status === 'ok' ? first.check.instanceId : null;
+  const same = ok.filter((item) => item.check.status === 'ok' && item.check.instanceId === id);
+  const picked = chooseAddress(
+    first.url,
+    same.map((item) => ({ url: item.url, reachable: true, sameServer: true })),
+  );
+  return same.find((item) => item.url === picked) ?? first;
 }
 
 /** 들어갈 수 없는 서버를 고를 때 던진다. 화면이 이유(check)를 보고 할 일을 정한다. */

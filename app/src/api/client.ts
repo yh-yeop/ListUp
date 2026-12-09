@@ -8,7 +8,10 @@ import type {
   ApiErrorBody,
   ApiErrorCode,
   CommitResult,
+  DeviceLinkIssued,
+  DeviceLinkStatus,
   DownloadLink,
+  InboxNote,
   FileVersion,
   TrashEntry,
   UploadSession,
@@ -499,6 +502,49 @@ function toFormData(source: UploadSource): FormData {
   return form;
 }
 
+/**
+ * 연결 코드를 **그 주소의 서버**에서 토큰으로 바꾼다 — 아직 고르지 않은 서버일 수 있어 요청 대상(setApiTarget)을
+ * 거치지 않고 직접 보낸다. 토큰은 보내지 않는다. 받은 토큰을 어디에 넣을지는 부른 쪽(state/auth)이 정한다.
+ */
+export async function redeemDeviceLinkAt(baseUrl: string, code: string): Promise<{ token: string; user: User }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/auth/device-links/redeem`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new ApiError(0, 'internal', `${CONNECTION_FAILED} 서버가 켜져 있는지 확인해 주세요.`);
+    }
+    const body = (await response.json().catch(() => null)) as
+      | ({ token?: unknown; user?: unknown } & Partial<ApiErrorBody>)
+      | null;
+    if (!response.ok) {
+      // 옛 서버(API_LEVEL 8 미만)에는 이 경로가 없다.
+      if (response.status === 404) {
+        throw new ApiError(404, 'not_found', '이 서버는 기기 연결을 지원하지 않습니다. 서버를 업데이트해 주세요.');
+      }
+      throw new ApiError(
+        response.status,
+        body?.error?.code ?? 'internal',
+        body?.error?.message ?? '기기를 연결하지 못했습니다.',
+        body?.error?.details,
+      );
+    }
+    if (!body || typeof body.token !== 'string' || !body.user) {
+      throw new ApiError(0, 'internal', '서버 응답을 읽지 못했습니다.');
+    }
+    return { token: body.token, user: body.user as User };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const api = {
   // 인증 ------------------------------------------------------------------
   signup: (payload: { email: string; password: string; displayName: string }) =>
@@ -536,6 +582,27 @@ export const api = {
 
   /** 다른 기기 모두 로그아웃 (apiLevel 5). 새 토큰으로 이 기기의 세션을 갈아 끼워야 한다. */
   logoutOthers: () => request<{ token: string }>('/api/auth/logout-others', { method: 'POST' }),
+
+  // 기기 연결 · 내 파일함 (apiLevel 8) --------------------------------------
+  /** 다른 기기를 내 계정에 잇는 일회용 코드를 만든다. 앞서 만든 코드는 못 쓰게 된다. 옛 서버는 404. */
+  createDeviceLink: () => request<DeviceLinkIssued>('/api/auth/device-links', { method: 'POST' }),
+
+  /** 만든 코드를 다른 기기가 썼는지. */
+  deviceLinkStatus: (id: string) => request<DeviceLinkStatus>(`/api/auth/device-links/${encodeURIComponent(id)}`),
+
+  /** 연결 코드로 토큰을 받는다 — 로그인 전에, 코드가 가리키는 서버를 지금 서버로 고른 뒤 부른다. */
+  redeemDeviceLink: (code: string) =>
+    request<{ token: string; user: User }>('/api/auth/device-links/redeem', { method: 'POST', body: { code } }),
+
+  /** 내 파일함 — 없으면 만든다. 옛 서버는 404. */
+  ensureInbox: () => request<{ repo: RepoSummary }>('/api/inbox', { method: 'POST' }),
+
+  listNotes: () => request<{ notes: InboxNote[] }>('/api/inbox/notes'),
+
+  addNote: (body: string) => request<{ note: InboxNote }>('/api/inbox/notes', { method: 'POST', body: { body } }),
+
+  deleteNote: (noteId: string) =>
+    request<{ ok: true }>(`/api/inbox/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }),
 
   // 저장소 ----------------------------------------------------------------
   listRepos: () => request<{ repos: RepoSummary[] }>('/api/repos'),

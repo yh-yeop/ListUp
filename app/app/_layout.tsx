@@ -64,6 +64,10 @@ function RootNavigator() {
       <Stack.Screen name="host" options={{ title: '이 PC 서버' }} />
       {/* 초대 링크는 로그인 전에도 연다 — 코드를 들고 로그인·가입으로 보낸다. */}
       <Stack.Screen name="join" options={{ title: '초대 코드로 참여' }} />
+      {/* 기기 연결 링크(QR)도 로그인 전에 연다 — 이 화면이 로그인을 대신한다. */}
+      <Stack.Screen name="link" options={{ title: '기기 연결' }} />
+      {/* 안드로이드 「공유」로 들어오는 화면 — 로그인 전이면 먼저 들어오라고 안내한다. */}
+      <Stack.Screen name="share" options={{ title: '내 파일함으로 보내기' }} />
       {/* 도움말·연결 문제 해결 — 막혔을 때 들어오는 곳이라 로그인과 무관하게 연다. */}
       <Stack.Screen name="help" options={{ title: '사용법' }} />
       <Stack.Screen name="troubleshoot" options={{ title: '연결 문제 해결' }} />
@@ -83,6 +87,8 @@ function RootNavigator() {
         <Stack.Screen name="repos" options={{ title: 'ListUp' }} />
         <Stack.Screen name="settings" options={{ title: '내 정보' }} />
         <Stack.Screen name="my-proposals" options={{ title: '내 제안' }} />
+        <Stack.Screen name="link-device" options={{ title: '내 기기 연결' }} />
+        <Stack.Screen name="inbox" options={{ title: '내 파일함' }} />
         <Stack.Screen name="repo/[repoId]/index" />
         <Stack.Screen name="repo/[repoId]/proposals" />
         <Stack.Screen name="repo/[repoId]/members" />

@@ -12,7 +12,7 @@ import {
   validatePassword,
   verifyPassword,
 } from '../lib/auth.ts';
-import { badRequest, conflict, tooManyRequests, unauthorized } from '../lib/errors.ts';
+import { badRequest, conflict, notFound, tooManyRequests, unauthorized } from '../lib/errors.ts';
 import { RateLimiter } from '../lib/rate-limit.ts';
 import { newId } from '../lib/ids.ts';
 import { body, requireUser, requiredString } from '../lib/request.ts';
@@ -23,6 +23,7 @@ import {
   looksLikeRecoveryCode,
   recoveryCodesStatus,
 } from '../services/recovery-codes.ts';
+import { consumeDeviceLink, deviceLinkStatus, issueDeviceLink } from '../services/device-links.ts';
 
 interface UserRow {
   id: string;
@@ -298,5 +299,50 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
         .token_epoch;
     })();
     return { token: issueToken(user.id, config.authSecret, config.tokenTtlMs, epoch) };
+  });
+
+  // -------------------------------------------------------------------------
+  // 기기 연결 (API_LEVEL 8) — services/device-links.ts
+  // -------------------------------------------------------------------------
+
+  /**
+   * 연결 코드를 만든다 — 로그인한 기기가 QR 로 보여 준다. 원문은 이 응답에만 있고, 새로 만들면 앞의 것은 못 쓴다.
+   * 비밀번호를 다시 묻지 않는다: 이미 이 토큰으로 할 수 있는 일(파일 읽기·쓰기)을 다른 기기에 넘기는 것이고,
+   * 코드로 받은 토큰도 「다른 기기 모두 로그아웃」·비밀번호 변경으로 끊긴다.
+   */
+  app.post('/auth/device-links', async (req, reply) => {
+    const user = requireUser(req);
+    return reply.code(201).send(issueDeviceLink(db, user.id));
+  });
+
+  /** 만든 기기가 "다른 기기가 연결했는지" 묻는다. 남이 만든 것은 없는 것과 같다. */
+  app.get('/auth/device-links/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = req.params as { id: string };
+    const status = deviceLinkStatus(db, id, user.id);
+    if (!status) throw notFound('연결 코드를 찾을 수 없습니다.');
+    return status;
+  });
+
+  /**
+   * 코드를 써서 그 계정으로 들어온다 — 로그인 없이 부른다(코드가 인증이다). 응답은 로그인과 같다.
+   * 틀린 시도는 로그인과 같은 제한으로 IP 마다 센다 — 코드로 열리는 문을 제한 없이 두지 않는다.
+   * 없음·이미 씀·만료·모양 아님을 구분해 주지 않고, 401 은 앱이 세션 만료로 해석하므로 400 으로 준다.
+   */
+  app.post('/auth/device-links/redeem', async (req) => {
+    const input = body(req);
+    const keys = [`ip:${clientIp(req)}`];
+    beginAttempt(keys);
+    const userId = consumeDeviceLink(db, input.code);
+    const row = userId ? db.prepare<[string], UserRow>(`SELECT * FROM users WHERE id = ?`).get(userId) : undefined;
+    if (!row) {
+      throw badRequest('연결 코드가 올바르지 않거나 만료됐습니다. 연결할 기기에서 QR 을 새로 만들어 주세요.');
+    }
+    attemptSucceeded(keys);
+    // 지금 세대로 발급한다 — 만든 기기의 토큰과 같은 세대라 한꺼번에 끊을 수 있다.
+    return {
+      token: issueToken(row.id, config.authSecret, config.tokenTtlMs, row.token_epoch),
+      user: toUser(row),
+    };
   });
 }

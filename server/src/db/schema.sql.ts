@@ -389,4 +389,41 @@ export const MIGRATIONS: {
       CREATE INDEX idx_recovery_codes_user ON recovery_codes(user_id);
     `,
   },
+  {
+    // 나에게 보내기(API_LEVEL 8) — 혼자 쓰는 사람이 PC 와 폰 사이로 파일·글을 옮기는 단계를 줄인다.
+    //
+    // 내 파일함: 사람마다 하나인 개인 저장소. 보통 저장소와 같은 표에 두고 주인을 personal_of 로 표시한다 —
+    // 파일·이력·휴지통을 그대로 쓰려고. 부분 UNIQUE 인덱스라 한 사람에게 둘이 생기지 않고(동시에 두 기기가 만들어도),
+    // 보통 저장소(NULL)는 걸리지 않는다. 서버가 이 열을 보고 초대·소유권 넘기기를 막는다.
+    //
+    // 기기 연결 코드: 로그인한 기기가 QR 로 보여 주고 다른 기기가 한 번 써서 같은 계정의 토큰을 받는다.
+    // 코드가 곧 로그인이라 원문은 두지 않고 SHA-256 만 둔다. 해시로 바로 찾아 한 번에 소비하려고 UNIQUE,
+    // 수명이 2분이라 GC 가 expires_at 으로 지운다.
+    //
+    // 메모: 글·링크를 나에게 보낸 것. 저장소 파일로 두면 한 줄 붙여넣기에도 스냅샷이 쌓여서 따로 둔다. 본인만 본다.
+    version: 11,
+    up: `
+      ALTER TABLE repos ADD COLUMN personal_of TEXT REFERENCES users(id) ON DELETE CASCADE;
+      CREATE UNIQUE INDEX idx_repos_personal ON repos(personal_of) WHERE personal_of IS NOT NULL;
+
+      CREATE TABLE device_links (
+        id         TEXT PRIMARY KEY,
+        user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash  TEXT NOT NULL UNIQUE,
+        expires_at INTEGER NOT NULL,
+        used_at    INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_device_links_user ON device_links(user_id);
+      CREATE INDEX idx_device_links_expires ON device_links(expires_at);
+
+      CREATE TABLE inbox_notes (
+        id         TEXT PRIMARY KEY,
+        user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body       TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_inbox_notes_user ON inbox_notes(user_id, created_at DESC);
+    `,
+  },
 ];

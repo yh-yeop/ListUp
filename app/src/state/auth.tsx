@@ -1,7 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '@listup/shared';
-import { ApiError, IS_CLIENT_BUILD, api, setApiTarget, setUnauthorizedHandler } from '../api/client';
+import { AppState } from 'react-native';
+import {
+  ApiError,
+  IS_CLIENT_BUILD,
+  api,
+  redeemDeviceLinkAt,
+  setApiTarget,
+  setUnauthorizedHandler,
+} from '../api/client';
+import { setLanding } from '../lib/landing';
+import { hasAddress, uniqueAddresses, withPrimaryAddress } from '../lib/pure/server-address';
+import { hasRunningTransfers } from '../lib/transfer-store';
 import { loadLogin, removeLogin, saveLogin } from '../lib/credentials';
 import { clearAccountNotice, setAccountNotice } from '../lib/account-notice';
 import {
@@ -15,6 +26,8 @@ import {
   isDefaultServer,
   loadServers,
   newServerId,
+  pickServerAddress,
+  resolveLinkAddress,
   saveServers,
   serverUrl,
   type ServerEntry,
@@ -83,7 +96,19 @@ interface AuthState {
   saveServer(input: { id?: string; url: string; label: string | null }): Promise<string>;
   /** 서버를 목록에서 지운다. 지금 서버를 지우면 기본 서버로 옮긴다. */
   removeServer(id: string): Promise<void>;
+  /**
+   * 기기 연결 — 다른 기기가 보여 준 일회용 코드로 그 서버에 같은 계정으로 들어간다 (apiLevel 8).
+   * `url` 은 링크가 가리키는 서버(없으면 지금 서버 — 서버가 준 웹), `alts` 는 그 서버의 다른 주소.
+   * 닿는 주소를 골라 코드를 토큰으로 바꾸고, 서버를 목록에 더해(이미 있으면 그 항목에) 지금 서버로 삼는다.
+   * 코드가 틀렸거나 서버에 못 닿으면 아무것도 바꾸지 않고 던진다. 끝나면 내 파일함으로 들어간다.
+   */
+  linkDevice(input: { url: string | null; alts: string[]; code: string }): Promise<void>;
+  /** 이 서버가 기억하는 다른 주소를 지운다 — 지금 주소만 남긴다. */
+  forgetAltAddresses(id: string): Promise<void>;
 }
+
+/** 앞으로 돌아올 때마다 주소를 확인하지 않게 두는 간격. */
+const ADDRESS_RECHECK_MS = 15_000;
 
 const AuthContext = createContext<AuthState | null>(null);
 
@@ -209,6 +234,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return false;
       }
       const { id, token } = entry;
+      // 같은 서버의 다른 주소를 기억하고 있으면(집·밖) 닿는 쪽으로 먼저 바꾼다 — 식별값이 같은 서버일 때만.
+      const better = await pickServerAddress(entry).catch(() => null);
+      if (better && storeRef.current.activeId === id) {
+        entry = withPrimaryAddress(entry, better);
+        await commit((s) => updateEntry(s, id, (e) => withPrimaryAddress(e, better))).catch(() => undefined);
+      }
       setApiTarget(serverUrl(entry), token);
       setUser(null);
       if (!token) return autoLogin(entry);
@@ -259,6 +290,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ).catch(() => undefined);
     });
     return () => setUnauthorizedHandler(null);
+  }, [commit]);
+
+  // 앱이 앞으로 돌아오면(집을 나섰다·돌아왔다) 지금 서버의 주소를 다시 고른다. 화면은 그대로 두고 요청 대상만 바꾼다.
+  // 주소가 바뀌면 진행 중인 전송이 끊기므로(다른 서버로 보는 것과 같은 길) 전송 중에는 하지 않는다.
+  const lastAddressCheck = useRef(0);
+  useEffect(() => {
+    const recheck = async () => {
+      const entry = activeServer(storeRef.current);
+      if (!entry?.altUrls?.length || !entry.token || hasRunningTransfers()) return;
+      if (Date.now() - lastAddressCheck.current < ADDRESS_RECHECK_MS) return;
+      lastAddressCheck.current = Date.now();
+      const better = await pickServerAddress(entry).catch(() => null);
+      const now = activeServer(storeRef.current);
+      // 그사이 서버를 바꿨거나 로그아웃·다시 로그인했으면 버린다.
+      if (!better || !now || now.id !== entry.id || now.url !== entry.url || now.token !== entry.token) return;
+      if (hasRunningTransfers()) return;
+      setApiTarget(better, entry.token);
+      await commit((s) => updateEntry(s, entry.id, (e) => withPrimaryAddress(e, better)), {
+        evenIfNotSaved: true,
+      }).catch(() => undefined);
+    };
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void recheck();
+    });
+    return () => subscription.remove();
   }, [commit]);
 
   // 앱을 다시 열었을 때 지금 서버와 그 서버의 토큰으로 로그인 상태를 복구한다.
@@ -460,11 +516,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           throw new Error('이미 목록에 있는 주소입니다.');
         }
         const next = await commit((s) =>
-          updateEntry(s, id, (e) =>
-            urlChanged
-              ? { ...e, url, label: cleanLabel, token: null, user: null }
-              : { ...e, label: cleanLabel },
-          ),
+          updateEntry(s, id, (e) => {
+            if (!urlChanged) return { ...e, label: cleanLabel };
+            // 주소를 손으로 바꿨으면 다른 서버일 수 있다 — 예전 서버의 다른 주소·식별값도 버린다
+            // (남겨 두면 주소 자동 전환이 예전 서버로 되돌린다).
+            const { altUrls: _alts, instanceId: _instance, ...rest } = e;
+            return { ...rest, url, label: cleanLabel, token: null, user: null };
+          }),
         );
         if (urlChanged) {
           // 저장된 비밀번호는 지우고 이메일만 남긴다. 주소를 잘못 넣어 다른 서버로 바뀌었다면,
@@ -493,6 +551,92 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!wasActive) return;
         if (IS_CLIENT_BUILD) setStartAtServerList(true);
         await enter(activeServer(next));
+      },
+
+      async linkDevice({ url, alts, code }) {
+        let base: string;
+        let entryId: string | null;
+        let label: string | null = null;
+        let instanceId: string | null = null;
+        let others: string[] = [];
+
+        if (url === null) {
+          // 서버가 준 웹 — 지금 보고 있는 서버가 곧 그 서버다.
+          const entry = findServer(storeRef.current, DEFAULT_SERVER_ID) ?? activeServer(storeRef.current);
+          if (!entry) throw noServerError();
+          base = serverUrl(entry);
+          entryId = entry.id;
+        } else {
+          const addresses = uniqueAddresses([url, ...alts]);
+          const resolved = await resolveLinkAddress(addresses);
+          if (!resolved) throw new Error('연결할 서버 주소가 올바르지 않습니다.');
+          const problem = describeCheck(resolved.check, resolved.url);
+          if (problem) throw new ServerCheckError(problem, resolved.check);
+          base = resolved.url;
+          others = addresses.filter((item) => item !== base);
+          if (resolved.check.status === 'ok') {
+            label = resolved.check.name;
+            instanceId = resolved.check.instanceId;
+          }
+          // 이미 아는 서버면(어느 주소로든) 그 항목에 넣는다.
+          entryId =
+            storeRef.current.servers.find(
+              (e) => !isDefaultServer(e) && addresses.some((item) => hasAddress(e, item)),
+            )?.id ?? null;
+        }
+
+        // 코드를 토큰으로 바꾼다. 여기서 실패하면 아직 아무것도 바꾸지 않았다.
+        const result = await redeemDeviceLinkAt(base, code);
+
+        const id = entryId ?? newServerId();
+        clearAccountNotice('session-ended');
+        await commit((s) => {
+          const existing = findServer(s, id);
+          const session = { token: result.token, user: result.user, lastUsedAt: Date.now(), signedOut: false };
+          if (existing && isDefaultServer(existing)) {
+            return { ...updateEntry(s, id, (e) => ({ ...e, ...session })), activeId: id };
+          }
+          const seed: ServerEntry = existing ?? {
+            id,
+            url: base,
+            label,
+            token: null,
+            user: null,
+            lastUsedAt: null,
+            signedOut: false,
+          };
+          const linked: ServerEntry = {
+            ...withPrimaryAddress(seed, base, others),
+            ...session,
+            label: seed.label ?? label,
+            // 식별값을 모르는 서버(옛 서버)면 주소를 바꿔 붙지 않는다 — 다른 주소는 기억만 한다.
+            ...(instanceId ? { instanceId } : {}),
+          };
+          return {
+            ...s,
+            activeId: id,
+            servers: existing ? s.servers.map((e) => (e.id === id ? linked : e)) : [...s.servers, linked],
+          };
+        });
+        // 다른 계정의 비밀번호가 저장돼 있으면 지운다 — 나중에 자동 로그인이 그 계정으로 되돌리지 않게.
+        const saved = await loadLogin(id).catch(() => null);
+        if (saved && saved.email !== result.user.email) await removeLogin(id).catch(() => undefined);
+
+        setApiTarget(base, result.token);
+        setUser(result.user);
+        setStartAtServerList(false);
+        // 스택을 비우고 첫 화면으로 — 첫 화면이 내 파일함으로 보낸다.
+        setLanding('inbox');
+        setServerGeneration((n) => n + 1);
+      },
+
+      async forgetAltAddresses(id) {
+        await commit((s) =>
+          updateEntry(s, id, (e) => {
+            const { altUrls: _dropped, ...rest } = e;
+            return rest;
+          }),
+        );
       },
     }),
     [user, loading, entering, serverGeneration, store, startAtServerList, commit, acceptSession, enter],

@@ -13,6 +13,8 @@ export interface RepoRow {
   proposal_seq: number;
   created_at: number;
   updated_at: number;
+  /** 내 파일함이면 그 주인의 사용자 id, 보통 저장소는 null (services/inbox.ts). */
+  personal_of: string | null;
 }
 
 export function getRepoRow(db: Db, repoId: string): RepoRow | undefined {
@@ -88,6 +90,8 @@ export function toRepoSummary(db: Db, row: RepoRow, role: Role): RepoSummary {
     totalSize: stats.totalSize,
     memberCount,
     openProposalCount,
+    // 내 파일함에만 붙인다 — 보통 저장소의 응답은 예전과 같다.
+    ...(row.personal_of ? { personal: true } : {}),
   };
 }
 

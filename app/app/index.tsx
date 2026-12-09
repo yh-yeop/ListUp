@@ -2,6 +2,7 @@ import { Redirect } from 'expo-router';
 import { View } from 'react-native';
 import { Loading } from '../src/components/ui';
 import { peekPendingInvite } from '../src/lib/invite-link';
+import { peekLanding } from '../src/lib/landing';
 import { useAuth } from '../src/state/auth';
 import { serverUrl } from '../src/state/servers';
 import { useTheme } from '../src/theme';
@@ -27,6 +28,8 @@ export default function Index() {
     // 초대 링크로 들어와 로그인·가입했다면 참여 화면으로 돌아간다(그 초대를 낸 서버에 들어왔을 때만).
     const pending = peekPendingInvite(activeServer ? serverUrl(activeServer) : null);
     if (pending) return <Redirect href={`/join?code=${encodeURIComponent(pending)}`} />;
+    // 기기 연결·공유로 들어왔으면 내 파일함부터 연다(lib/landing.ts). 그 화면이 표시를 지운다.
+    if (peekLanding() === 'inbox') return <Redirect href="/inbox" />;
     return <Redirect href="/repos" />;
   }
   return <Redirect href={startAtServerList ? '/servers' : '/login'} />;

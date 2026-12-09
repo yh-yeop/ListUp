@@ -90,7 +90,7 @@ export default function HistoryScreen() {
           있고, 지운 파일도 이전 시점에서는 그대로 내려받을 수 있습니다.
         </Subtitle>
       </View>
-      <RepoNav repoId={repoId} openProposals={state.data?.repo.openProposalCount} />
+      <RepoNav repoId={repoId} openProposals={state.data?.repo.openProposalCount} personal={state.data?.repo.personal} />
       <Button
         label="휴지통"
         icon="trash-outline"

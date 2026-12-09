@@ -35,7 +35,7 @@ import { monoFont, spacing, useTheme } from '../src/theme';
 export default function ServerFormScreen() {
   const { colors } = useTheme();
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { servers, activeServer, saveServer, switchServer, removeServer } = useAuth();
+  const { servers, activeServer, saveServer, switchServer, removeServer, forgetAltAddresses } = useAuth();
   const editing = id ? servers.find((entry) => entry.id === id) : undefined;
   const isDefault = editing ? isDefaultServer(editing) : false;
 
@@ -232,6 +232,27 @@ export default function ServerFormScreen() {
             />
           </Row>
         </Card>
+
+        {editing?.altUrls?.length ? (
+          <Card style={{ gap: spacing.sm }}>
+            <Body>함께 기억한 주소</Body>
+            <Caption>
+              같은 서버의 다른 주소입니다(기기 연결 QR 이 알려 줌). 지금 주소가 안 닿으면 이 가운데 닿는 곳으로 알아서 바꿔
+              붙습니다 — 집에서는 공유기 안 주소, 밖에서는 공개 주소.
+            </Caption>
+            {editing.altUrls.map((alt) => (
+              <Body key={alt} style={{ fontFamily: monoFont }} selectable>
+                {alt}
+              </Body>
+            ))}
+            <Button
+              label="다른 주소 지우기"
+              variant="secondary"
+              icon="close-circle-outline"
+              onPress={() => void forgetAltAddresses(editing.id).catch(() => setError('주소를 지우지 못했습니다.'))}
+            />
+          </Card>
+        ) : null}
 
         {editing && !isDefault ? (
           <Card style={{ gap: spacing.md }}>

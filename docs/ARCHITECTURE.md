@@ -260,6 +260,9 @@ app/
    ├─ lib/useAsync.ts         화면 데이터 불러오기 훅 — 늦게 온 이전 요청 결과는 버림, 당겨서 새로고침(연결 문제로 실패하면 목록을 지키고 토스트)
    ├─ lib/telemetry.ts        실행 기록(동의한 기기만, 로컬 파일만) — 1초 fps·메모리 샘플, 30초 임시 기록, 종료 때 CSV 한 행, 에러 세기. 저장소는 PC 앱 IPC / 안드로이드 문서 폴더 / 브라우저 localStorage
    ├─ lib/useMorePages.ts     '더 보기' 로 이어 받는 목록(이력·버전·제안) — 첫 페이지가 바뀌면 이어 받은 것은 버림
+   ├─ lib/inbox-seen.ts       내 파일함을 이 기기가 마지막으로 본 시각 · 이 기기가 올린 파일을 기억(AsyncStorage listup.inboxSeen, 서버 · 사용자 · 저장소별) — 판정은 pure/inbox-seen
+   ├─ lib/landing.ts          들어가자마자 열 곳(기기 연결·공유 뒤 내 파일함) — 스택을 비우고 첫 화면으로 갈 때 잠깐 들고 간다
+   ├─ lib/share-inbox.ts      안드로이드 「공유」로 받은 파일을 캐시에 복사해 올리기 원본으로, 내 파일함 화면이 꺼내 가게 잠깐 둠 (app/share.tsx · plugins/with-share-target.js)
    ├─ lib/pure/               플랫폼 import 가 없는 순수 로직. 원래 파일이 다시 내보내고, app/test 가 node 로 검사
    │  ├─ versions.ts          버전 비교(compareVersions) ← updates
    │  ├─ transfer-plan.ts     이미 올라간 파일 건너뛰기 판정 ← transfer
@@ -282,6 +285,10 @@ app/
    │  ├─ request-retry.ts     조회(GET) 자동 재시도 판정 — 연결 실패·502/503/504 만, 두 번(400ms·1.2초)까지, 시간 초과·바꾸는 요청은 안 함 ← api/client
    │  ├─ staged-changes.ts    제안에 담은 변경 합치기 — 같은 경로(normalizePath 기준)를 다시 담으면 그 자리에서 교체, 경로가 같은 줄·이미 담긴 경로 찾기 ← repo/[repoId]/new-proposal
    │  ├─ transfer-throttle.ts 전송 진행 보고 솎기 — 보낸 바이트만 달라진 보고는 100ms 에 한 번, 단계·파일이 넘어가면 바로 ← transfer-store
+   │  ├─ inbox-seen.ts        내 파일함의 「새로 옴」 판정 — 본 뒤에 바뀐 파일 · 메모만, 이 기기가 올린 것(경로 + blobHash)은 빼고, 처음 보는 기기는 그때부터 셈. 주소 하나짜리 메모 알아보기 ← inbox-seen·InboxNotes
+   │  ├─ device-link.ts       기기 연결 링크(QR 내용 `/link?code=…&alt=…`, 앱 링크 `listup://link?…`) 만들기·읽기, 다른 기기에 건넬 주소 고르기 ← link·link-device
+   │  ├─ server-address.ts    서버 하나의 주소 여러 개(공유기 안·터널) — 확인 결과로 붙을 주소 고르기(식별값이 같은 서버만, 공유기 안 주소 우선) ← state/servers·state/auth
+   │  ├─ share-intent.ts      공유로 들어온 화면 인자(items JSON·text) 읽기 — content:// 만, 이름 정리·겹침 번호 ← share
    │  └─ server-url.ts        일부만 적은 서버 주소(192.168.0.10, 이름만)를 확인해 볼 후보로(serverUrlCandidates), 앞에서부터 처음 닿은 후보 고르기(firstReachable) ← state/servers
    ├─ components/             공용 UI + 저장소 탭 네비게이션 + 제안 상태 배지
    │  ├─ RecoveryCodesCard.tsx 내 정보의 복구 코드 — 남은 수, 비밀번호 확인 후 새로 만들기, 원문은 한 번만
@@ -289,6 +296,7 @@ app/
    │  ├─ InviteSummary.tsx    초대 미리보기(어떤 저장소·권한) — 참여·로그인·가입 화면이 같이 씀, 로그인 전 미리보기 훅
    │  ├─ TransferHost.tsx     진행 중인 전송 카드(하나만, 나머지는 「외 N개」) — 루트에서 화면 아래에 띄우고 토스트를 그 위에 쌓음
    │  ├─ TelemetryConsent.tsx 첫 실행 동의 창(무엇을 왜 기록하는지) — 동의할 때만 수집, 거부해도 그대로 쓴다
+   │  ├─ InboxNotes.tsx       내 파일함 위의 글 · 링크 — 한 줄 보내기, 최근 메모(다섯 개만 펼침) 복사 · 열기 · 지우기, 옛 서버(404)에서는 숨김
    │  └─ QrCode.tsx           초대 링크 QR(qrcode-generator 로 칸을 계산해 View 로 그림)
    └─ theme.ts                라이트/다크 팔레트
 ```

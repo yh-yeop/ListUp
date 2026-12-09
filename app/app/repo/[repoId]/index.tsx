@@ -30,15 +30,27 @@ import {
   Screen,
   Title,
 } from '../../../src/components/ui';
+import { InboxNotes } from '../../../src/components/InboxNotes';
 import { Breadcrumb, RepoNav } from '../../../src/components/RepoNav';
 import { SearchResults } from '../../../src/components/SearchResults';
 import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
+import { hasPendingShare, takePendingShare } from '../../../src/lib/share-inbox';
 import { parentPath, shortcutsSupported, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
 import { useFileDrop, type DropPlan, type DroppedItem, type FileDropVia } from '../../../src/lib/file-drop';
 import { downloadFromRepo, pickFiles, pickFolder, type PickedFolder } from '../../../src/lib/files';
 import { listRepoFolder } from '../../../src/lib/folder-compare';
+import {
+  folderHasNew,
+  inboxSeenKeyFor,
+  markInboxSeen,
+  markOwnUploads,
+  newFilesOf,
+  readInboxSeen,
+  type InboxSeen,
+} from '../../../src/lib/inbox-seen';
+import { advanceSeen, recordOwnUploads } from '../../../src/lib/pure/inbox-seen';
 import { localFolderSupported } from '../../../src/lib/local-folder';
 import { MAX_FAILURES_SHOWN, describeCommitFailure, describeUploadOutcome } from '../../../src/lib/pure/transfer-report';
 import { canUndoByCommit, describeStale, invertChanges, planBulkMove, type ExpectedChange } from '../../../src/lib/pure/bulk-move';
@@ -54,6 +66,7 @@ import {
 } from '../../../src/lib/transfer';
 import { TransferBusy, runTransfer, useFinishedSeq, useUploadActive } from '../../../src/lib/transfer-store';
 import { useAsync } from '../../../src/lib/useAsync';
+import { useAuth } from '../../../src/state/auth';
 import { fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
 
 /** 웹에서 칠한 줄을 화면 가운데로 — 긴 폴더에서 찾은 파일이 아래에 묻히지 않게. 앱은 그대로 둔다. */
@@ -89,6 +102,7 @@ export default function RepoFilesScreen() {
     path: initialPath,
   } = useLocalSearchParams<{ repoId: string; snapshot?: string; message?: string; at?: string; path?: string }>();
   const { colors } = useTheme();
+  const { user, activeServer } = useAuth();
   // 보고 있는 폴더는 주소의 ?path= 에도 남긴다 — 새로고침·북마크·주소 공유로 같은 폴더가 열린다.
   // 주소에서 읽는 것은 처음 한 번뿐이고, 그 뒤로는 이 상태가 기준이다(openFolder 가 주소를 따라 고친다).
   const [path, setPath] = useState(() => (typeof initialPath === 'string' ? (normalizePath(initialPath) ?? '') : ''));
@@ -169,6 +183,80 @@ export default function RepoFilesScreen() {
   // 과거 시점에서는 편집 권한이 있어도 바꿀 수 없다.
   const canEdit = isEditor && !snapshotId;
 
+  // ── 내 파일함: 새로 온 것 ─────────────────────────────────
+  // 혼자 쓰는 개인 저장소(repo.personal)에서만 — 이 기기가 마지막으로 본 뒤 다른 기기가 넣은 파일 · 메모를 표시한다
+  // (lib/pure/inbox-seen.ts). 보통 저장소에서는 seenKey 가 null 이라 아래가 모두 아무 일도 하지 않는다.
+  const personal = repo?.personal === true;
+  const seenKey = personal ? inboxSeenKeyFor(activeServer?.id, user?.id, repoId) : null;
+  /** 이번 방문의 기준 — 화면에 들어올 때 읽은 값. 머무는 동안에는 「새로 온 것 받기」와 내 올리기만 이것을 바꾼다. */
+  const [seen, setSeen] = useState<InboxSeen | null>(null);
+  /** 화면에서 본 것 가운데 가장 새 시각(서버 시계) — 본 시각을 올릴 때 함께 넘긴다. */
+  const newestSeen = useRef(0);
+  const noteNewest = useCallback((at: number) => {
+    newestSeen.current = Math.max(newestSeen.current, at);
+  }, []);
+  /**
+   * 목록을 마지막으로 받은 때(이 기기 시계). 본 시각은 떠나는 순간이 아니라 여기까지만 올린다 — 화면을 켜 둔 채
+   * 새로 고치지 않은 사이에 다른 기기가 넣은 것은 아직 본 적이 없다.
+   */
+  const loadedAt = useRef(0);
+  useEffect(() => {
+    if (state.data) loadedAt.current = Date.now();
+  }, [state.data]);
+  /** 내 파일함 전체 파일 — 하위 폴더에 온 것까지 세고 한 번에 받으려고. 못 받으면 null(보고 있는 폴더만 센다). */
+  const [inboxFiles, setInboxFiles] = useState<FileEntry[] | null>(null);
+  const headId = repo?.headSnapshotId;
+  useEffect(() => {
+    if (!personal || snapshotId) {
+      setInboxFiles(null);
+      return;
+    }
+    let cancelled = false;
+    void listWholeRepo().then((whole) => {
+      if (!cancelled) setInboxFiles(whole);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // 파일이 바뀌면 head 가 바뀐다 — 그때만 다시 받는다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personal, snapshotId, repoId, headId]);
+
+  // 들어올 때 본 시각을 읽어 이번 방문의 기준으로 삼고, 떠날 때(다른 화면으로 · 뒤로) 마지막으로 받은 목록까지 본 것으로 올린다.
+  useFocusEffect(
+    useCallback(() => {
+      if (!seenKey) return;
+      let cancelled = false;
+      void readInboxSeen(seenKey).then(async (stored) => {
+        // 처음 보는 기기 — 지금부터 센다(쌓여 있던 것 전부를 새것으로 보지 않는다).
+        const base = stored ?? (await markInboxSeen(seenKey, 0, Date.now()));
+        if (!cancelled) setSeen(base);
+      });
+      return () => {
+        cancelled = true;
+        if (loadedAt.current > 0) void markInboxSeen(seenKey, newestSeen.current, loadedAt.current);
+      };
+    }, [seenKey]),
+  );
+
+  const newFiles = useMemo(
+    () => (personal && !snapshotId && tree ? newFilesOf(inboxFiles ?? tree.files, seen) : []),
+    [personal, snapshotId, inboxFiles, tree, seen],
+  );
+  const newPaths = useMemo(() => new Set(newFiles.map((file) => file.path)), [newFiles]);
+
+  // 안드로이드 「공유」로 받은 파일(app/share.tsx 가 들고 온 것)을 내 파일함이 열리면 올린다 — 고른 파일과 같은
+  // 검사·확인을 거친다. 목록을 받은 뒤에(이미 올라간 파일을 건너뛰려면 목록이 있어야 한다), 한 번만 꺼낸다.
+  useEffect(() => {
+    if (!personal || !canEdit || !tree || uploading || preparing || !hasPendingShare()) return;
+    void startFileUpload(takePendingShare());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personal, canEdit, tree, uploading, preparing]);
+  useEffect(() => {
+    for (const file of inboxFiles ?? tree?.files ?? []) noteNewest(file.updatedAt);
+    if (repo) noteNewest(repo.updatedAt);
+  }, [inboxFiles, tree, repo, noteNewest]);
+
   function openFolder(nextPath: string) {
     setHighlight(null);
     setEditing(null);
@@ -228,16 +316,21 @@ export default function RepoFilesScreen() {
   /** 고른 파일 — 목록이 바뀌어 사라진 것은 빼고, 화면 순서대로. */
   const chosen = useMemo(() => files.filter((file) => selected.has(file.path)), [files, selected]);
 
-  /** 고른 파일을 차례로 받는다. 한 번에 여러 다운로드를 열면 브라우저가 막거나 선택기가 겹친다. */
-  async function downloadSelected() {
-    if (bulkBusy || chosen.length === 0) return;
+  /**
+   * 파일 여럿을 차례로 받는다 — 「고른 파일 받기」와 내 파일함의 「새로 온 것 받기」가 같이 쓴다. 한 번에 여러 다운로드를
+   * 열면 브라우저가 막거나 선택기가 겹친다. 전부 받았으면 true(하나라도 못 받았거나 저장을 그만뒀으면 false).
+   */
+  async function downloadFiles(list: FileEntry[]): Promise<boolean> {
+    if (bulkBusy || list.length === 0) return false;
     setBulkBusy(true);
     let failed = 0;
+    let skipped = 0;
     try {
-      for (const file of chosen) {
+      for (const file of list) {
         try {
           const result = await downloadFromRepo(repoId, { path: file.path, snapshotId, archive: false, fileName: file.name });
           if (result.message) notify(result.message);
+          if (!result.ok) skipped += 1;
         } catch {
           failed += 1;
         }
@@ -245,8 +338,21 @@ export default function RepoFilesScreen() {
     } finally {
       setBulkBusy(false);
     }
-    if (failed > 0) notifyError(`${chosen.length}개 중 ${failed}개를 받지 못했습니다.`);
-    else notifySuccess(`${chosen.length}개를 받았습니다.`);
+    if (failed > 0) notifyError(`${list.length}개 중 ${failed}개를 받지 못했습니다.`);
+    else notifySuccess(`${list.length}개를 받았습니다.`);
+    return failed === 0 && skipped === 0;
+  }
+
+  async function downloadSelected() {
+    await downloadFiles(chosen);
+  }
+
+  /** 새로 온 파일을 한 번에 받고, 다 받았으면 본 것으로 친다 — 표시가 사라진다. 못 받은 것이 있으면 표시를 남긴다. */
+  async function receiveNew() {
+    if (!seenKey || newFiles.length === 0) return;
+    if (!(await downloadFiles(newFiles))) return;
+    setSeen((prev) => advanceSeen(prev, loadedAt.current, newestSeen.current));
+    void markInboxSeen(seenKey, newestSeen.current, loadedAt.current);
   }
 
   /** 고른 파일을 커밋 하나로 지운다 — 변경 이력에 한 번으로 남고, 휴지통에서 되돌릴 수 있다. */
@@ -460,6 +566,17 @@ export default function RepoFilesScreen() {
       const result = await handle.promise;
       // 서버를 바꿨거나 로그아웃해 그만뒀다 — 스토어가 이미 알렸다.
       if (isAbandoned(handle.signal)) return;
+      // 내 파일함: 이 기기가 올린 것은 「새로 옴」이 아니다. 화면을 떠난 뒤에 끝나도 적어 둔다(저장소 목록의 표시가 본다).
+      if (seenKey && result.commit && result.uploaded.length > 0) {
+        const mine = result.uploaded.map(({ item, blob }) => ({
+          // 서버가 정리해 둔 경로(NFC · 공백 정리)와 같은 모양으로 — 목록의 경로와 견준다.
+          path: normalizePath(item.path) ?? item.path,
+          blobHash: blob.hash,
+        }));
+        // 목록이 다시 그려지기 전에 화면의 기준부터 고친다 — 내 파일에 표시가 잠깐 붙었다 사라지지 않게.
+        setSeen((prev) => (prev ? recordOwnUploads(prev, mine, Date.now()) : prev));
+        void markOwnUploads(seenKey, mine);
+      }
       const notice = describeUploadOutcome({
         total: items.length,
         uploaded: result.uploaded.length,
@@ -791,11 +908,39 @@ export default function RepoFilesScreen() {
               {/* 개수·용량은 현재(head) 값이라 과거 시점 보기에서는 틀리므로 숨긴다. */}
               {snapshotId ? null : <Caption>파일 {repo.fileCount}개</Caption>}
               {snapshotId ? null : <Caption>{formatBytes(repo.totalSize)}</Caption>}
-              <Caption>멤버 {repo.memberCount}명</Caption>
+              {/* 내 파일함은 늘 혼자다. */}
+              {personal ? <Caption>나만 봅니다</Caption> : <Caption>멤버 {repo.memberCount}명</Caption>}
             </Row>
           </View>
 
-          <RepoNav repoId={repoId} openProposals={repo.openProposalCount} />
+          <RepoNav repoId={repoId} openProposals={repo.openProposalCount} personal={personal} />
+
+          {personal && !snapshotId && path === '' && !query.trim() ? (
+            <InboxNotes seen={seen} reloadKey={state.data} onNewest={noteNewest} />
+          ) : null}
+
+          {newFiles.length > 0 ? (
+            <View
+              style={{
+                backgroundColor: colors.accentSoft,
+                borderRadius: radius.md,
+                padding: spacing.md,
+                gap: spacing.sm,
+              }}
+            >
+              <Body style={{ fontWeight: '600', color: colors.accent }}>
+                다른 기기에서 온 파일 {newFiles.length}개
+              </Body>
+              <Button
+                label={`새로 온 것 받기 (${newFiles.length})`}
+                icon="download-outline"
+                compact
+                onPress={() => void receiveNew()}
+                disabled={bulkBusy}
+                loading={bulkBusy}
+              />
+            </View>
+          ) : null}
 
           {snapshotId ? (
             <View
@@ -847,14 +992,17 @@ export default function RepoFilesScreen() {
                   disabled={uploading || preparing}
                 />
               ) : null}
-              <Button
-                label="변경 제안 만들기"
-                icon="git-pull-request-outline"
-                variant={canEdit ? 'secondary' : 'primary'}
-                onPress={() =>
-                  router.push(`/repo/${repoId}/new-proposal?path=${encodeURIComponent(path)}`)
-                }
-              />
+              {/* 내 파일함은 혼자 쓰고 바로 올린다 — 검토받을 사람이 없다. */}
+              {personal ? null : (
+                <Button
+                  label="변경 제안 만들기"
+                  icon="git-pull-request-outline"
+                  variant={canEdit ? 'secondary' : 'primary'}
+                  onPress={() =>
+                    router.push(`/repo/${repoId}/new-proposal?path=${encodeURIComponent(path)}`)
+                  }
+                />
+              )}
               {localFolderSupported ? (
                 <Button
                   label="내 폴더와 비교"
@@ -1025,7 +1173,9 @@ export default function RepoFilesScreen() {
                       description={
                         snapshotId
                           ? undefined
-                          : canEdit
+                          : personal
+                            ? '이 기기의 파일을 올리면 내 다른 기기의 내 파일함에서 바로 받을 수 있습니다.'
+                            : canEdit
                             ? CAN_PICK_FOLDER
                               ? '이 기기의 파일이나 폴더를 올리면 여기에 표시됩니다. 올린 파일은 멤버 모두가 내려받을 수 있습니다.'
                               : '이 기기의 파일을 올리면 여기에 표시됩니다. 올린 파일은 멤버 모두가 내려받을 수 있습니다.'
@@ -1092,6 +1242,7 @@ export default function RepoFilesScreen() {
                                   파일 {dir.fileCount}개 · {formatBytes(dir.totalSize)}
                                 </Caption>
                               </View>
+                              {newPaths.size > 0 && folderHasNew(dir.path, newPaths) ? <Badge label="새로 옴" tone="accent" /> : null}
                               {busyPath === dir.path ? (
                                 <ActivityIndicator size="small" color={colors.textMuted} />
                               ) : (
@@ -1186,6 +1337,7 @@ export default function RepoFilesScreen() {
                                   {formatBytes(file.size)} · {formatRelativeTime(file.updatedAt)}
                                 </Caption>
                               </View>
+                              {newPaths.has(file.path) ? <Badge label="새로 옴" tone="accent" /> : null}
                             </Pressable>
                           ) : (
                             <Pressable
@@ -1224,6 +1376,7 @@ export default function RepoFilesScreen() {
                                   {formatBytes(file.size)} · {formatRelativeTime(file.updatedAt)}
                                 </Caption>
                               </View>
+                              {newPaths.has(file.path) ? <Badge label="새로 옴" tone="accent" /> : null}
                               {busyPath === file.path ? (
                                 <ActivityIndicator size="small" color={colors.textMuted} />
                               ) : (

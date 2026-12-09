@@ -185,7 +185,9 @@ export async function registerRepoRoutes(app: FastifyInstance, ctx: AppContext):
   app.post('/repos/:repoId/transfer', async (req) => {
     const user = requireUser(req);
     const { repoId } = req.params as { repoId: string };
-    requireAccess(db, repoId, user.id, 'owner');
+    const { repo } = requireAccess(db, repoId, user.id, 'owner');
+    // 내 파일함은 한 사람의 것이라 주인이 바뀌면 뜻이 없다(personal_of 와 owner_id 가 어긋난다).
+    if (repo.personal_of) throw conflict('내 파일함은 넘길 수 없습니다.');
     const input = body(req);
     const targetId = requiredString(input, 'userId', { max: 64, label: '대상 사용자' });
     if (targetId === user.id) throw badRequest('이미 소유자입니다.');

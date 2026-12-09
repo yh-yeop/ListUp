@@ -248,6 +248,8 @@ export default function SettingsScreen() {
             accessibilityLabel="서버 목록 열기"
           />
 
+          <NavRow label="내 기기 연결" value="QR" onPress={() => router.push('/link-device')} accessibilityLabel="내 기기 연결" />
+
           {hostSupported() ? (
             <NavRow label="이 PC 에서 서버 열기" onPress={() => router.push('/host')} accessibilityLabel="이 PC 서버 관리" />
           ) : null}

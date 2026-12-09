@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { sweepDeviceLinks } from './device-links.ts';
 import type { AppContext } from '../context.ts';
 
 export interface GcResult {
@@ -44,6 +45,8 @@ export async function collectGarbage(ctx: AppContext, minAgeMs: number): Promise
   result.staleUploads = await sweepUploadSessions(ctx, cutoff);
   // 로그아웃한 토큰은 그 토큰이 만료되면 적어 둘 이유가 없다.
   db.prepare(`DELETE FROM revoked_tokens WHERE expires_at <= ?`).run(Date.now());
+  // 기기 연결 코드는 2분이면 만료된다 — 만든 기기가 결과를 물어볼 시간(10분)만 두고 지운다.
+  sweepDeviceLinks(db);
 
   const candidates = db
     .prepare<[number], BlobRow>(

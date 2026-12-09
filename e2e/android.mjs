@@ -403,6 +403,39 @@ try {
   await tap('삭제');
   await waitFor('지웠습니다.', { timeout: 15_000 });
   t.ok('지운 뒤 화면 안 토스트');
+
+  // 다른 앱의 「공유」에서 ListUp 을 고른 것과 같은 인텐트를 보낸다(app/plugins/with-share-target.js).
+  say('\n● 공유 → 내 파일함');
+  const auth = { Authorization: `Bearer ${token}` };
+  const getJson = async (route) => (await fetch(`${listup.url}${route}`, { headers: auth })).json();
+  const until2 = async (check, label, timeout = 60_000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      if (await check()) return;
+      await sleep(1000);
+    }
+    throw new Error(`실패: ${label}`);
+  };
+
+  adb(['shell', 'am', 'start', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', 'share-note-from-emulator']);
+  await until2(async () => (await getJson('/api/inbox/notes')).notes?.some((n) => n.body === 'share-note-from-emulator'), '공유한 글이 메모로 간다');
+  t.ok('글을 공유하면 내 파일함의 메모로 간다');
+  await waitFor('내 파일함', { timeout: 30_000 });
+  t.ok('보낸 뒤 내 파일함이 열린다');
+
+  // 파일 — 공유 저장소에 파일을 두고 MediaStore 주소(content://)로 공유한다.
+  adb(['shell', 'sh', '-c', "'echo shared-bytes > /sdcard/Download/listup-share.txt'"]);
+  adb(['shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file:///sdcard/Download/listup-share.txt'], { allowFail: true });
+  let mediaId = null;
+  await until2(async () => {
+    const rows = adb(['shell', 'content', 'query', '--uri', 'content://media/external/file', '--projection', '_id:_display_name'], { allowFail: true });
+    mediaId = rows.match(/_id=(\d+), _display_name=listup-share\.txt/)?.[1] ?? null;
+    return mediaId !== null;
+  }, '공유할 파일을 MediaStore 에서 찾는다', 30_000);
+  adb(['shell', 'am', 'start', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--eu', 'android.intent.extra.STREAM', `content://media/external/file/${mediaId}`, '--grant-read-uri-permission']);
+  const inbox = (await api(listup.url, '/api/inbox', {}, token)).json.repo;
+  await until2(async () => (await getJson(`/api/repos/${inbox.id}/files`)).files?.some((f) => f.name === 'listup-share.txt'), '공유한 파일이 내 파일함에 올라간다', 90_000);
+  t.ok('파일을 공유하면 내 파일함에 올라간다');
 } catch (err) {
   failed += 1;
   say(`  ✗ ${err instanceof Error ? err.message : err}`);

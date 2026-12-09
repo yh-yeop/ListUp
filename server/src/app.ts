@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import cors from '@fastify/cors';
@@ -18,6 +18,7 @@ import { registerInviteRoutes } from './routes/invites.ts';
 import { registerProposalRoutes } from './routes/proposals.ts';
 import { registerUploadRoutes } from './routes/uploads.ts';
 import { registerDownloadRoutes } from './routes/downloads.ts';
+import { registerInboxRoutes } from './routes/inbox.ts';
 import serverPackage from '../package.json' with { type: 'json' };
 
 /**
@@ -209,6 +210,14 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
     } satisfies ApiErrorBody);
   });
 
+  // 이 서버를 가리키는 값. 앱은 한 서버의 주소를 여럿(공유기 안 주소·터널 주소) 기억했다가 바꿔 붙는데,
+  // 그 주소에 다른 서버가 있을 수 있으므로(같은 사설 IP 를 쓰는 남의 집) 토큰을 보내기 전에 이 값을 견준다.
+  // 인증 비밀에서 한 방향(HMAC)으로 만들어 비밀이 아니고, 재시작·업데이트·주소 변경에도 같다. 한 번만 계산한다.
+  const instanceId = createHmac('sha256', ctx.config.authSecret)
+    .update('listup-instance-id')
+    .digest('hex')
+    .slice(0, 16);
+
   app.get('/api/health', async (): Promise<HealthResponse> => ({
     ok: true,
     time: Date.now(),
@@ -222,6 +231,7 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
     version: SERVER_VERSION,
     // 앱이 서버를 더할 때 이름 칸에 미리 넣는다. 주인이 정하지 않았으면 null.
     serverName: ctx.config.serverName,
+    instanceId,
   }));
 
   await app.register(async (api) => {
@@ -232,6 +242,7 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
     await registerProposalRoutes(api, ctx);
     await registerUploadRoutes(api, ctx);
     await registerDownloadRoutes(api, ctx);
+    await registerInboxRoutes(api, ctx);
   }, { prefix: '/api' });
 
   return app;

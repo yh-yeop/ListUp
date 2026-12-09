@@ -14,12 +14,23 @@ interface Tab {
   badge?: number;
 }
 
-/** 저장소 안의 화면들 사이를 오가는 탭. 모바일에서는 가로 스크롤된다. */
-export function RepoNav({ repoId, openProposals }: { repoId: string; openProposals?: number }) {
+/**
+ * 저장소 안의 화면들 사이를 오가는 탭. 모바일에서는 가로 스크롤된다.
+ * 내 파일함(`personal`)에는 변경 제안·멤버·초대 탭이 없다 — 혼자 쓰는 곳이라 서버가 초대를 막고 다른 멤버가 있을 수 없다.
+ */
+export function RepoNav({
+  repoId,
+  openProposals,
+  personal,
+}: {
+  repoId: string;
+  openProposals?: number;
+  personal?: boolean;
+}) {
   const { colors } = useTheme();
   const pathname = usePathname();
 
-  const tabs: Tab[] = [
+  const allTabs: Tab[] = [
     { key: 'files', label: '파일', icon: 'document-text-outline', href: `/repo/${repoId}` },
     {
       key: 'proposals',
@@ -32,6 +43,7 @@ export function RepoNav({ repoId, openProposals }: { repoId: string; openProposa
     { key: 'invites', label: '초대', icon: 'key-outline', href: `/repo/${repoId}/invites` },
     { key: 'history', label: '변경 이력', icon: 'time-outline', href: `/repo/${repoId}/history` },
   ];
+  const tabs = personal ? allTabs.filter((tab) => tab.key === 'files' || tab.key === 'history') : allTabs;
 
   const isActive = (tab: Tab) =>
     tab.key === 'files' ? pathname === `/repo/${repoId}` : pathname === tab.href;
