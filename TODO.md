@@ -547,7 +547,8 @@ iCloud Keychain 으로 거의 자동 복구되는 반면 Android Keystore 는 �
   `readAsStringAsync('file:///proc/…')` 로 읽을 수 있는지 — 컨테이너에 에뮬레이터가 없어 못 봤다. 못 읽으면 `max_ram_mb` 가 빈 칸,
   기기 분류는 RAM·코어를 몰라 `모바일-보급형` 으로 떨어진다(`app/src/lib/telemetry.ts` nativeStore). 안 되면 expo-device(totalMemory)를 들인다.
 - [ ] **안드로이드**: 최근 앱에서 밀어 끄기 → `crashed=0`, 「강제 종료 흉내」(치명적 예외) → `crashed=1`, 공유 시트로 내보내기.
-  `npm run test:android` 에 동의 창 「기록하지 않기」 누르기를 넣었지만 돌려 보지 못했다(`e2e/android.mjs`).
+  `npm run test:android` 의 동의 창 「기록하지 않기」 단계는 2026-12-10 에 돌려 통과 — 그 과정에서 **고르지 않고 닫으면 다음 실행에
+  창이 다시 뜨지 않는** 문제를 찾아 고쳤다(`useTelemetryConsent` 가 그린 뒤 구독하기 전 사이의 알림을 놓침 → 구독 직후 한 번 다시 읽는다).
 - [ ] **브라우저 「강제 종료 흉내」(새로 고침)가 `crashed=0` 으로 남는다** — 2026-11-17 실측. PC 앱(`app.exit(1)`)은 2/2 `crashed=1`.
   새로 고침 때 visibilitychange(hidden)가 임시 기록을 background 로 바꾸는 것을 막았지만(`onAppState` 의 `crashing`) 여전히 0 — 새로 고침 사이 순서를 더 봐야 한다(`lib/telemetry.ts` debugCrash·finishOnExit).
   같은 실측에서 브라우저 첫 1초 `min_fps_1s` 0 이 두 번 — 창이 뜨는 순간 rAF 가 멈춘 1초로 보인다.
@@ -750,7 +751,8 @@ Node 22 이상이 필요하다. `better-sqlite3` 는 네이티브 모듈이지�
   「새로 온 것 받기 (n)」. 처음 보는 기기는 그때부터 센다.
 - [x] **메모** — `/inbox/notes`(본인만, 4000자, 최근 200개). 내 파일함 위 한 줄 입력, 복사·열기(주소 하나일 때)·지우기.
 - 검증: 서버 시험 291(새 29), 앱 순수 로직 시험(새 server-address·device-link·share-intent·inbox-seen), 웹 e2e(새 `17-device-link`·`18-inbox`),
-  PC 앱 흐름, 안드로이드 에뮬레이터(공유 2건 추가) — 결과는 STATUS.md.
+  PC 앱 흐름 57, 안드로이드 에뮬레이터 15(공유 3건 추가: 글 → 메모, 내 파일함 열림, 파일 → 올라감). 에뮬레이터 시험은 `am start` 가
+  EXTRA_STREAM 을 ClipData 로 옮기지 않아 읽기 권한이 안 붙으므로 같은 주소를 data 로도 싣는다(실제 공유 시트는 안드로이드가 옮겨 준다).
 - 하지 않은 것: 푸시 알림, 앱 안 QR 스캐너, iOS 공유 확장(이유는 계획 문서 「하지 않는 것」). `compare.tsx` 로 내 파일함에 올린 것은
   "이 기기가 올린 것"으로 기록되지 않아 다음에 「새로 옴」으로 보일 수 있다.
 

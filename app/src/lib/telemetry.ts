@@ -301,6 +301,8 @@ export function useTelemetryConsent(): { consent: TelemetryConsent; ready: boole
   useEffect(() => {
     const listener = () => setTick((n) => n + 1);
     consentListeners.add(listener);
+    // 그린 뒤 구독하기 전 사이에 값이 정해졌으면 알림을 놓친다 — 한 번 다시 읽는다.
+    listener();
     return () => {
       consentListeners.delete(listener);
     };

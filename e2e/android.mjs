@@ -432,9 +432,12 @@ try {
     mediaId = rows.match(/_id=(\d+), _display_name=listup-share\.txt/)?.[1] ?? null;
     return mediaId !== null;
   }, '공유할 파일을 MediaStore 에서 찾는다', 30_000);
-  adb(['shell', 'am', 'start', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--eu', 'android.intent.extra.STREAM', `content://media/external/file/${mediaId}`, '--grant-read-uri-permission']);
+  // 읽기 권한은 인텐트의 data·ClipData 주소에만 붙는다. 실제 공유는 안드로이드가 EXTRA_STREAM 을 ClipData 로 옮겨 주지만
+  // am start 는 그러지 않으므로, 같은 주소를 data 로도 실어 권한을 받는다.
+  const shareUri = `content://media/external/file/${mediaId}`;
+  adb(['shell', 'am', 'start', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--eu', 'android.intent.extra.STREAM', shareUri, '-d', shareUri, '--grant-read-uri-permission']);
   const inbox = (await api(listup.url, '/api/inbox', {}, token)).json.repo;
-  await until2(async () => (await getJson(`/api/repos/${inbox.id}/files`)).files?.some((f) => f.name === 'listup-share.txt'), '공유한 파일이 내 파일함에 올라간다', 90_000);
+  await until2(async () => (await getJson(`/api/repos/${inbox.id}/files`)).tree?.files?.some((f) => f.name === 'listup-share.txt'), '공유한 파일이 내 파일함에 올라간다', 90_000);
   t.ok('파일을 공유하면 내 파일함에 올라간다');
 } catch (err) {
   failed += 1;

@@ -293,6 +293,9 @@ try {
 const abis = process.env.LISTUP_ANDROID_ABIS ?? (TEST_UPDATE_API ? 'arm64-v8a,x86_64' : 'arm64-v8a');
 const gradleArgs = [
   'assembleRelease',
+  // 빌드가 끝나면 gradle(과 딸린 Kotlin 컴파일 데몬)이 내려가게 — 데몬이 남으면 수 GB 를 몇 시간 쥐고, 이 빌드를 감싼
+  // 프로세스의 핸들(출력·잠금)도 물고 있어 뒤 작업이 끝난 줄 모른다.
+  '--no-daemon',
   `-PreactNativeArchitectures=${abis}`,
   `-Pandroid.injected.signing.store.file=${signing.storeFile}`,
   `-Pandroid.injected.signing.store.password=${signing.storePassword}`,
