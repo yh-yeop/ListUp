@@ -263,6 +263,7 @@ app/
    ├─ lib/inbox-seen.ts       내 파일함을 이 기기가 마지막으로 본 시각 · 이 기기가 올린 파일을 기억(AsyncStorage listup.inboxSeen, 서버 · 사용자 · 저장소별) — 판정은 pure/inbox-seen
    ├─ lib/landing.ts          들어가자마자 열 곳(기기 연결·공유 뒤 내 파일함) — 스택을 비우고 첫 화면으로 갈 때 잠깐 들고 간다
    ├─ lib/share-inbox.ts      안드로이드 「공유」로 받은 파일을 캐시에 복사해 올리기 원본으로, 내 파일함 화면이 꺼내 가게 잠깐 둠 (app/share.tsx · plugins/with-share-target.js)
+   ├─ lib/lan-discovery.ts    같은 와이파이의 서버 찾기 — 이 기기의 공유기 안 주소(폰 expo-network · PC 앱 host lanUrls)가 속한 /24 를 서버 기본 포트로 health 확인. 웹은 하지 않음 ← servers
    ├─ lib/pure/               플랫폼 import 가 없는 순수 로직. 원래 파일이 다시 내보내고, app/test 가 node 로 검사
    │  ├─ versions.ts          버전 비교(compareVersions) ← updates
    │  ├─ transfer-plan.ts     이미 올라간 파일 건너뛰기 판정 ← transfer
@@ -288,6 +289,7 @@ app/
    │  ├─ inbox-seen.ts        내 파일함의 「새로 옴」 판정 — 본 뒤에 바뀐 파일 · 메모만, 이 기기가 올린 것(경로 + blobHash)은 빼고, 처음 보는 기기는 그때부터 셈. 주소 하나짜리 메모 알아보기 ← inbox-seen·InboxNotes
    │  ├─ device-link.ts       기기 연결 링크(QR 내용 `/link?code=…&alt=…`, 앱 링크 `listup://link?…`) 만들기·읽기, 다른 기기에 건넬 주소 고르기 ← link·link-device
    │  ├─ server-address.ts    서버 하나의 주소 여러 개(공유기 안·터널) — 확인 결과로 붙을 주소 고르기(식별값이 같은 서버만, 공유기 안 주소 우선) ← state/servers·state/auth
+   │  ├─ lan-discovery.ts     훑을 주소 목록(사설 대역만·자기 자신 빼고·가까운 번호부터), 찾은 것 중 기억한 서버 빼기(주소·식별값) ← lib/lan-discovery·servers
    │  ├─ share-intent.ts      공유로 들어온 화면 인자(items JSON·text) 읽기 — content:// 만, 이름 정리·겹침 번호 ← share
    │  └─ server-url.ts        일부만 적은 서버 주소(192.168.0.10, 이름만)를 확인해 볼 후보로(serverUrlCandidates), 앞에서부터 처음 닿은 후보 고르기(firstReachable) ← state/servers
    ├─ components/             공용 UI + 저장소 탭 네비게이션 + 제안 상태 배지

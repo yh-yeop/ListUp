@@ -2,7 +2,7 @@
   "expo": {
     "name": "ListUp",
     "slug": "listup",
-    "version": "1.11.0",
+    "version": "1.12.0",
     "icon": "./assets/icon.png",
     "orientation": "default",
     "scheme": "listup",
@@ -17,17 +17,29 @@
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
-      "versionCode": 11100,
+      "versionCode": 11200,
       "intentFilters": [
         {
           "action": "SEND",
-          "category": ["DEFAULT"],
-          "data": [{ "mimeType": "*/*" }]
+          "category": [
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "mimeType": "*/*"
+            }
+          ]
         },
         {
           "action": "SEND_MULTIPLE",
-          "category": ["DEFAULT"],
-          "data": [{ "mimeType": "*/*" }]
+          "category": [
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "mimeType": "*/*"
+            }
+          ]
         }
       ],
       "adaptiveIcon": {

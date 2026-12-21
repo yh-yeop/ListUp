@@ -131,6 +131,10 @@ const env = { ...process.env, JAVA_HOME: javaHome, ANDROID_HOME: androidHome, AN
 // 업데이트 확인 주소는 시험용 APK 에만 — 셸에 남아 있던 값이 정식 APK 에 들어가지 않게 지운다.
 delete env.EXPO_PUBLIC_LISTUP_UPDATE_API;
 if (TEST_UPDATE_API) env.EXPO_PUBLIC_LISTUP_UPDATE_API = TEST_UPDATE_API;
+// 같은 와이파이 서버 찾기가 두드리는 포트 — 시험용 APK 만 시험 서버 포트(e2e/android.mjs LAN_TEST_PORT)를 더한다.
+// 기본 포트(4000)는 이 PC 에서 진짜 서버가 쓰고 있을 수 있어 시험이 그것에 기대지 않게.
+delete env.EXPO_PUBLIC_LISTUP_LAN_PORTS;
+if (TEST_UPDATE_API) env.EXPO_PUBLIC_LISTUP_LAN_PORTS = '4000,4790';
 say(`JDK: ${javaHome}`);
 say(`Android SDK: ${androidHome}\n`);
 
@@ -340,7 +344,7 @@ try {
   if (!bundle) fail('APK 에서 JS 묶음(assets/index.android.bundle)을 찾지 못했습니다.');
   const text = bundle.toString('latin1');
   if (TEST_UPDATE_API && !text.includes(TEST_UPDATE_API)) fail(`시험용 APK 에 업데이트 주소가 들어가지 않았습니다: ${TEST_UPDATE_API}`);
-  if (!TEST_UPDATE_API && /10\.0\.2\.2:|127\.0\.0\.1:\d+\/latest/.test(text)) {
+  if (!TEST_UPDATE_API && (/10\.0\.2\.2:|127\.0\.0\.1:\d+\/latest/.test(text) || text.includes('4000,4790'))) {
     fail('정식 APK 의 JS 묶음에 시험용 업데이트 주소가 들어 있습니다 — 내보내지 않습니다. Metro 캐시를 비우고 다시 빌드하세요.');
   }
 }

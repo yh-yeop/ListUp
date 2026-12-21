@@ -239,8 +239,12 @@ function freePort() {
   });
 }
 
-async function startListUp() {
-  const port = await freePort();
+/** 같은 와이파이 서버 찾기를 시험하는 두 번째 서버의 포트 — 시험용 APK 에 박힌 포트(scripts/build-android.mjs)와 같아야 한다. */
+const LAN_TEST_PORT = 4790;
+const LAN_TEST_NAME = 'emu-lan-server';
+
+async function startListUp({ port: fixedPort, name } = {}) {
+  const port = fixedPort ?? (await freePort());
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'listup-android-e2e-'));
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: path.join(ROOT, 'server'),
@@ -252,6 +256,7 @@ async function startListUp() {
       LISTUP_WEB_DIR: path.join(dataDir, 'no-web'),
       LISTUP_LOG_LEVEL: 'warn',
       NODE_ENV: 'test',
+      ...(name ? { LISTUP_SERVER_NAME: name } : {}),
     },
   });
   const url = `http://127.0.0.1:${port}`;
@@ -324,6 +329,9 @@ try {
   startedEmulator = await startEmulator();
   const listup = await startListUp();
   stops.push(listup.stop);
+  // 에뮬레이터에서 호스트 PC 는 10.0.2.2 — 에뮬레이터의 와이파이 주소(10.0.2.x)와 같은 대역이라 찾기에 걸린다.
+  const lanServer = await startListUp({ port: LAN_TEST_PORT, name: LAN_TEST_NAME });
+  stops.push(lanServer.stop);
   const feed = await startFeed();
   stops.push(feed.stop);
   const serverForEmulator = `http://10.0.2.2:${listup.port}`;
@@ -365,6 +373,9 @@ try {
   await waitFor(`ListUp 안드로이드 앱 v${VERSION} · AGPL-3.0`, { timeout: 60_000 });
   t.ok(`서버 목록에 안드로이드 앱 버전 (v${VERSION})`);
   t.must(!dump().some((n) => /새 버전이 있습니다/.test(n.text)), '같은 버전은 다시 묻지 않는다');
+  await waitFor('같은 와이파이에서 찾은 서버', { timeout: 60_000 });
+  await waitFor(LAN_TEST_NAME, { timeout: 60_000, label: `찾은 서버 「${LAN_TEST_NAME}」` });
+  t.ok('같은 와이파이의 서버를 찾아 서버 목록에 보인다');
 
   await tap('서버 추가');
   await typeInto(1, serverForEmulator);

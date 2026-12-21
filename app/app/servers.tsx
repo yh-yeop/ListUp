@@ -21,6 +21,8 @@ import {
 import { AppVersion } from '../src/components/AppVersion';
 import { HostCard } from '../src/components/HostCard';
 import { credentialsSupported, loadLogin } from '../src/lib/credentials';
+import { discoverLanServers, lanDiscoverySupported, newFoundServers, type FoundServer } from '../src/lib/lan-discovery';
+import { entryAddresses } from '../src/lib/pure/server-address';
 import { useHostStatus } from '../src/lib/desktop';
 import { useTelemetryConsent } from '../src/lib/telemetry';
 import { openReleasePage, updateChecksEnabled } from '../src/lib/updates';
@@ -39,7 +41,7 @@ import { monoFont, spacing, useTheme } from '../src/theme';
 
 /** 이 기기가 기억하는 서버 목록. 로그인 전후 모두 들어올 수 있다. */
 export default function ServersScreen() {
-  const { servers, activeServer, switchServer } = useAuth();
+  const { servers, activeServer, switchServer, saveServer } = useAuth();
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const checks = useServerChecks(servers);
@@ -48,6 +50,32 @@ export default function ServersScreen() {
   const hostStatus = useHostStatus();
   const { colors } = useTheme();
   const telemetry = useTelemetryConsent();
+  const lan = useLanDiscovery();
+  // 이미 기억한 서버는 뺀다 — 주소가 같거나, 연결 확인에서 받은 식별값이 같으면 같은 서버다.
+  const found = newFoundServers(
+    lan.found,
+    servers.map((entry) => {
+      const check = checks[entry.id];
+      return {
+        addresses: [serverUrl(entry), ...entryAddresses(entry)],
+        instanceId: entry.instanceId ?? (check?.status === 'ok' ? check.instanceId : null),
+      };
+    }),
+  );
+
+  const addFound = async (server: FoundServer) => {
+    if (switchingId) return;
+    setError(null);
+    setSwitchingId(server.url);
+    try {
+      // 서버 추가 화면에서 주소를 넣은 것과 같다 — 들어가면 _layout 이 로그인·가입으로 보낸다.
+      const id = await saveServer({ url: server.url, label: null });
+      await switchServer(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '서버를 더하지 못했습니다.');
+      setSwitchingId(null);
+    }
+  };
 
   const choose = async (entry: ServerEntry) => {
     if (switchingId) return;
@@ -79,6 +107,18 @@ export default function ServersScreen() {
       {error ? <ErrorNotice message={error} /> : null}
 
       {hostStatus ? <HostCard status={hostStatus} /> : null}
+
+      {lan.supported ? (
+        <LanServers
+          found={found}
+          scanning={lan.scanning}
+          noNetwork={lan.noNetwork}
+          busyUrl={switchingId}
+          disabled={switchingId !== null}
+          onAdd={(server) => void addFound(server)}
+          onRescan={lan.rescan}
+        />
+      ) : null}
 
       {servers.length === 0 ? (
         <EmptyState
@@ -161,6 +201,108 @@ function useServerChecks(servers: ServerEntry[]): Record<string, ServerCheck> {
   );
 
   return checks;
+}
+
+/**
+ * 같은 와이파이의 서버 찾기(lib/lan-discovery.ts) — 목록을 열 때마다 한 번 훑는다. 화면을 떠나면 멈춘다.
+ * 찾은 것은 바로바로 보인다(다 훑기를 기다리지 않는다).
+ */
+function useLanDiscovery() {
+  const supported = lanDiscoverySupported();
+  const [found, setFound] = useState<FoundServer[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [noNetwork, setNoNetwork] = useState(false);
+  const [round, setRound] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!supported) return;
+      const controller = new AbortController();
+      setFound([]);
+      setNoNetwork(false);
+      setScanning(true);
+      void discoverLanServers((server) => {
+        setFound((prev) => (prev.some((s) => s.url === server.url) ? prev : [...prev, server]));
+      }, controller.signal).then((result) => {
+        if (controller.signal.aborted) return;
+        setScanning(false);
+        setNoNetwork(result.status === 'no-network');
+      });
+      return () => controller.abort();
+    }, [supported, round]),
+  );
+
+  return { supported, found, scanning, noNetwork, rescan: () => setRound((n) => n + 1) };
+}
+
+function LanServers({
+  found,
+  scanning,
+  noNetwork,
+  busyUrl,
+  disabled,
+  onAdd,
+  onRescan,
+}: {
+  found: FoundServer[];
+  scanning: boolean;
+  noNetwork: boolean;
+  busyUrl: string | null;
+  disabled: boolean;
+  onAdd: (server: FoundServer) => void;
+  onRescan: () => void;
+}) {
+  const { colors } = useTheme();
+  // 찾은 것이 없고 다 훑었으면 자리를 차지하지 않게 한 줄만.
+  if (!scanning && found.length === 0) {
+    return (
+      <Row style={{ justifyContent: 'space-between' }}>
+        <Caption style={{ flexShrink: 1 }}>
+          {noNetwork
+            ? '와이파이에 연결하면 같은 네트워크의 서버를 찾아 드립니다.'
+            : '같은 와이파이에서 찾은 서버가 없습니다.'}
+        </Caption>
+        <Button label="다시 찾기" variant="ghost" compact icon="refresh" onPress={onRescan} disabled={disabled} />
+      </Row>
+    );
+  }
+  return (
+    <View style={{ gap: spacing.sm }}>
+      <Row gap={spacing.sm}>
+        <Body style={{ fontWeight: '600' }}>같은 와이파이에서 찾은 서버</Body>
+        {scanning ? <ActivityIndicator size="small" color={colors.accent} accessibilityLabel="서버를 찾는 중" /> : null}
+      </Row>
+      {found.length === 0 ? <Caption>같은 네트워크에서 서버를 찾는 중…</Caption> : null}
+      {found.map((server) => {
+        const address = describeUrl(server.url);
+        const title = server.name ?? address;
+        return (
+          <Card key={server.url}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <View style={{ flexShrink: 1, gap: spacing.xs }}>
+                <Body style={{ fontWeight: '600' }} numberOfLines={1}>
+                  {title}
+                </Body>
+                <Caption numberOfLines={1} style={{ fontFamily: monoFont, color: colors.textMuted }}>
+                  {title === address ? '' : `${address} · `}
+                  {server.version ? `v${server.version}` : 'ListUp 서버'}
+                </Caption>
+              </View>
+              <Button
+                label="추가"
+                icon="add"
+                compact
+                onPress={() => onAdd(server)}
+                loading={busyUrl === server.url}
+                disabled={disabled}
+                accessibilityLabel={`${title} 서버 추가`}
+              />
+            </Row>
+          </Card>
+        );
+      })}
+    </View>
+  );
 }
 
 /** 로그인 정보를 저장해 둔 서버. 목록을 열 때마다 다시 읽는다. */
