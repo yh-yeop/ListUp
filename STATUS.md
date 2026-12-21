@@ -4,7 +4,8 @@
 
 - 2026-12-22: 릴리즈 준비 — 버전 1.12.0(`version:set`), 노트 `docs/releases/v1.12.0.md`. 같은 와이파이 서버 자동 감지 추가(사용자 지시,
   `lib/lan-discovery.ts`, 새 네이티브 의존성 `expo-network`). 안드로이드 에뮬레이터 16개 통과(감지 포함), 빌드 뒤 java 남지 않음(`--no-daemon` 확인).
-  다음: 푸시 후 CI 녹색이면 Windows 에서 `npm run release:publish` — 태그 · 배포는 사용자 허가 뒤.
+  2026-12-22 사용자 「배포해」 → CI 녹색 확인 후 `release:publish` 로 **v1.12.0 배포**(APK · PC 설치 파일 · 서버 zip · latest.yml).
+  웹 클라이언트는 릴리즈 때 Actions *Web client* 가 자동으로 다시 올린다(배포 직후 대기열에 있었다 — 끝났는지는 Actions 에서).
 - 2026-12-10: 안드로이드 에뮬레이터 시험 15개 통과(공유 → 내 파일함 포함). 동의 창이 다음 실행에 다시 안 뜨던 문제 수정(`lib/telemetry.ts`),
   `build-android` 에 `--no-daemon`(아래 요청 처리 — 다음 빌드 뒤 java 가 남는지는 아직 못 봤다. 남으면 자기 PID 만 끈다).
 - [요청] 처리함(스크립트에 `--no-daemon`, 12-22 빌드 뒤 남은 java 없음 확인) 2026-12-10 (Fracture 세션, 사용자 지시): 안드로이드 빌드 · 시험(`npm run test:android -- --build`)이 끝나면 남은 java 를 확인해
