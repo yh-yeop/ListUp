@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { formatBytes, formatRelativeTime } from '@listup/shared';
 import { ApiError } from '../api/client';
 import { listRepoFolder, type RepoFile } from '../lib/folder-compare';
+import { previewKind } from '../lib/pure/preview';
 import { MAX_SEARCH_RESULTS, prepareSearch, searchPrepared } from '../lib/search';
 import { fontSize, spacing, useTheme } from '../theme';
 import { Caption, Card, Divider, EmptyState, ErrorNotice, IconButton, Loading } from './ui';
@@ -55,6 +56,7 @@ export function SearchResults({
   headId,
   busyPath,
   onDownload,
+  onOpenFile,
   onOpenFolder,
   onVersions,
 }: {
@@ -66,6 +68,8 @@ export function SearchResults({
   headId: string | null;
   busyPath: string | null;
   onDownload: (path: string, name: string) => void;
+  /** 줄을 눌렀을 때 — 미리 보거나(그림·글) 받는다. */
+  onOpenFile: (file: RepoFile) => void;
   /** 그 파일이 있는 폴더를 연다 — 화면이 그 파일 줄을 잠시 칠할 수 있게 파일 경로도 준다. */
   onOpenFolder: (folderPath: string, filePath: string) => void;
   /** 없으면 버전 버튼을 숨긴다(과거 시점 보기). */
@@ -102,9 +106,9 @@ export function SearchResults({
               <View key={file.path}>
                 {index > 0 ? <Divider /> : null}
                 <Pressable
-                  onPress={() => onDownload(file.path, file.name)}
+                  onPress={() => onOpenFile(file)}
                   accessibilityRole="button"
-                  accessibilityLabel={`${file.name} 내려받기`}
+                  accessibilityLabel={`${file.name} ${previewKind(file) ? '미리 보기' : '내려받기'}`}
                   style={({ pressed }) => ({
                     flexDirection: 'row',
                     alignItems: 'center',

@@ -228,7 +228,7 @@ app/
 │  ├─ help / troubleshoot     사용법(낱말 풀이·처음 순서·문제별 길) · 연결 문제 해결(이유별 확인 목록) — 로그인과 무관하게 열림
 │  ├─ telemetry               실행 기록 — 켜기/끄기·내보내기·삭제·디버그(테스트 에러·강제 종료 흉내). 로그인 전후 모두
 │  ├─ my-proposals            내 제안 — 저장소를 가로질러, 반영·닫힘·남의 의견을 새 소식으로
-│  ├─ repo/[repoId]/          index(파일) · proposals · new-proposal · members · invites · history · activity(소유자)
+│  ├─ repo/[repoId]/          index(파일) · proposals · new-proposal · members · invites · history · activity(소유자) · preview(그림·글 미리 보기)
 │  └─ proposal/[proposalId]   제안 상세 · 리뷰 · 병합
 └─ src/
    ├─ api/client.ts           타입이 붙은 API 래퍼, 401 시 자동 로그아웃
@@ -269,6 +269,7 @@ app/
    │  ├─ transfer-plan.ts     이미 올라간 파일 건너뛰기 판정 ← transfer
    │  ├─ upload-sessions.ts   끊긴 세션 기억 키(서버·저장소·경로·크기·고친 시각, 시각 모르면 없음)·20시간/200개 정리 ← upload-sessions
    │  ├─ transfer-report.ts   전송 단계 이름·멈출 수 있는지, 올린 결과·커밋 실패 토스트 문구 ← TransferProgress·repo/[repoId]/index·compare
+   │  ├─ preview.ts           미리 볼 수 있는 파일인지(형식·크기), 앞뒤 파일, 글자 방식(UTF-8·EUC-KR) 읽기 ← repo/[repoId]/preview·index·SearchResults
    │  ├─ upload-check.ts      올리기 전 검사 — 파일·폴더 이름 겹침, 파일 수·용량 한도(서버 findPathConflict·manifestBytes 와 같은 규칙) ← repo/[repoId]/index·compare
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
@@ -299,6 +300,8 @@ app/
    │  ├─ TransferHost.tsx     진행 중인 전송 카드(하나만, 나머지는 「외 N개」) — 루트에서 화면 아래에 띄우고 토스트를 그 위에 쌓음
    │  ├─ TelemetryConsent.tsx 첫 실행 동의 창(무엇을 왜 기록하는지) — 동의할 때만 수집, 거부해도 그대로 쓴다
    │  ├─ InboxNotes.tsx       내 파일함 위의 글 · 링크 — 한 줄 보내기, 최근 메모(다섯 개만 펼침) 복사 · 열기 · 지우기, 옛 서버(404)에서는 숨김
+   │  ├─ CrashScreen.tsx      화면을 그리다 난 오류 — 흰 화면 대신 안내와 「다시 열기」(_layout 의 ErrorBoundary)
+   │  ├─ HeaderHome.tsx       돌아갈 화면이 없을 때 머리글의 첫 화면·저장소 버튼(_layout)
    │  └─ QrCode.tsx           초대 링크 QR(qrcode-generator 로 칸을 계산해 View 로 그림)
    └─ theme.ts                라이트/다크 팔레트
 ```

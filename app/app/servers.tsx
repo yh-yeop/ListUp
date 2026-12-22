@@ -146,7 +146,8 @@ export default function ServersScreen() {
 
       <Button
         label="서버 추가"
-        variant="secondary"
+        // 처음이면 이것이 할 일이다.
+        variant={servers.length === 0 && found.length === 0 ? 'primary' : 'secondary'}
         icon="add"
         onPress={() => router.push('/server')}
         disabled={switchingId !== null}

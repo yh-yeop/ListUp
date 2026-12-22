@@ -184,7 +184,7 @@ export default function InvitesScreen() {
         />
       }
     >
-      <Stack.Screen options={{ title: '초대' }} />
+      <Stack.Screen options={{ title: repo?.name ?? '초대' }} />
       <Title>초대</Title>
       <RepoNav repoId={repoId} openProposals={repo?.openProposalCount} />
 

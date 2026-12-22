@@ -126,14 +126,14 @@ export default function LoginScreen() {
 
           <PendingInviteNote action="로그인" />
           <Card style={{ gap: spacing.lg }}>
-            <Field label="아이디">
+            <Field label="아이디" hint="예전에 이메일로 가입했다면 그 이메일을 넣으세요.">
               <Input
                 value={email}
                 onChangeText={setEmail}
                 autoCapitalize="none"
                 autoCorrect={false}
                 autoComplete="username"
-                placeholder="아이디 (예전에 이메일로 가입했다면 그 이메일)"
+                placeholder="아이디"
                 onSubmitEditing={submit}
               />
             </Field>

@@ -163,60 +163,63 @@ export default function LinkDeviceScreen() {
         </Notice>
       ) : null}
 
-      <Card style={{ gap: spacing.md, alignItems: 'center' }}>
-        {addresses.length > 1 ? (
-          <View style={{ gap: spacing.xs, alignSelf: 'stretch' }}>
-            <Caption>폰이 지금 어디에 있나요?</Caption>
-            <ChipGroup accessibilityLabel="연결할 주소">
-              {addresses.map((item) => (
-                <Chip
-                  key={item.url}
-                  label={item.kind === 'public' ? '어디서나' : '같은 와이파이'}
-                  accessibilityLabel={`${item.kind === 'public' ? '어디서나' : '같은 와이파이'} ${item.url}`}
-                  active={selected?.url === item.url}
-                  onPress={() => setPicked(item.url)}
-                />
-              ))}
-            </ChipGroup>
-          </View>
-        ) : null}
+      {/* 들어올 주소가 없으면 보일 QR 도 없다 — 빈 카드를 남기지 않는다. */}
+      {selected ? (
+        <Card style={{ gap: spacing.md, alignItems: 'center' }}>
+          {addresses.length > 1 ? (
+            <View style={{ gap: spacing.xs, alignSelf: 'stretch' }}>
+              <Caption>폰이 지금 어디에 있나요?</Caption>
+              <ChipGroup accessibilityLabel="연결할 주소">
+                {addresses.map((item) => (
+                  <Chip
+                    key={item.url}
+                    label={item.kind === 'public' ? '어디서나' : '같은 와이파이'}
+                    accessibilityLabel={`${item.kind === 'public' ? '어디서나' : '같은 와이파이'} ${item.url}`}
+                    active={selected?.url === item.url}
+                    onPress={() => setPicked(item.url)}
+                  />
+                ))}
+              </ChipGroup>
+            </View>
+          ) : null}
 
-        {busy && !link ? <Loading label="연결 코드 만드는 중…" /> : null}
+          {busy && !link ? <Loading label="연결 코드 만드는 중…" /> : null}
 
-        {qrValue && waiting ? (
-          <>
-            <QrCode value={qrValue} size={280} label="기기 연결 QR 코드" />
-            <Body style={{ color: colors.text }}>남은 시간 {formatRemaining(link.expiresAt - now)}</Body>
-          </>
-        ) : null}
+          {qrValue && waiting ? (
+            <>
+              <QrCode value={qrValue} size={280} label="기기 연결 QR 코드" />
+              <Body style={{ color: colors.text }}>남은 시간 {formatRemaining(link.expiresAt - now)}</Body>
+            </>
+          ) : null}
 
-        {selected ? (
           <Body style={{ fontFamily: monoFont, fontSize: 12, color: colors.textFaint }} selectable>
             {selected.url}
           </Body>
-        ) : null}
 
-        {expired && !used ? <Caption>코드가 만료됐습니다. 새로 만들어 주세요.</Caption> : null}
+          {expired && !used ? <Caption>코드가 만료됐습니다. 새로 만들어 주세요.</Caption> : null}
 
-        {link && (expired || used) ? (
-          <Button
-            label={used ? '다른 기기 더 연결' : '새 QR 만들기'}
-            icon="refresh"
-            onPress={() => void create()}
-            loading={busy}
-            full
-          />
-        ) : null}
+          {link && (expired || used) ? (
+            <Button
+              label={used ? '다른 기기 더 연결' : '새 QR 만들기'}
+              icon="refresh"
+              onPress={() => void create()}
+              loading={busy}
+              full
+            />
+          ) : null}
 
-        {qrValue && waiting ? (
-          <Button label="연결 링크 복사" icon="copy-outline" variant="secondary" onPress={() => void copy()} full />
-        ) : null}
-      </Card>
+          {qrValue && waiting ? (
+            <Button label="연결 링크 복사" icon="copy-outline" variant="secondary" onPress={() => void copy()} full />
+          ) : null}
+        </Card>
+      ) : null}
 
-      <Caption>
-        코드는 {Math.round(DEVICE_LINK_TTL_MS / 60_000)}분 동안 한 번만 쓸 수 있습니다. 이 QR 이나 링크를 연 기기는 내 계정으로
-        들어오니 다른 사람에게 보내지 마세요. 연결한 기기는 「내 정보」의 「다른 기기 모두 로그아웃」으로 한 번에 끊을 수 있습니다.
-      </Caption>
+      {selected ? (
+        <Caption>
+          코드는 {Math.round(DEVICE_LINK_TTL_MS / 60_000)}분 동안 한 번만 쓸 수 있습니다. 이 QR 이나 링크를 연 기기는 내 계정으로
+          들어오니 다른 사람에게 보내지 마세요. 연결한 기기는 「내 정보」의 「다른 기기 모두 로그아웃」으로 한 번에 끊을 수 있습니다.
+        </Caption>
+      ) : null}
     </Screen>
   );
 }

@@ -66,7 +66,7 @@ export default function ProposalsScreen() {
         />
       }
     >
-      <Stack.Screen options={{ title: '변경 제안' }} />
+      <Stack.Screen options={{ title: state.data?.repo.name ?? '변경 제안' }} />
 
       <Title>변경 제안</Title>
       <RepoNav repoId={repoId} openProposals={state.data?.repo.openProposalCount} />
@@ -82,12 +82,15 @@ export default function ProposalsScreen() {
             />
           ))}
         </ChipGroup>
-        <Button
-          label="변경 제안 만들기"
-          icon="add"
-          compact
-          onPress={() => router.push(`/repo/${repoId}/new-proposal`)}
-        />
+        {/* 목록이 비었으면 빈 화면의 버튼 하나로 충분하다. */}
+        {pages.items.length > 0 || state.error ? (
+          <Button
+            label="변경 제안 만들기"
+            icon="add"
+            compact
+            onPress={() => router.push(`/repo/${repoId}/new-proposal`)}
+          />
+        ) : null}
       </Row>
 
       {state.loading ? (

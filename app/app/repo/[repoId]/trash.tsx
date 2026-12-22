@@ -161,7 +161,7 @@ export default function TrashScreen() {
         <RefreshControl refreshing={state.refreshing} onRefresh={state.refresh} tintColor={colors.textMuted} />
       }
     >
-      <Stack.Screen options={{ title: '휴지통' }} />
+      <Stack.Screen options={{ title: state.data?.repo.name ?? '휴지통' }} />
       <View style={{ gap: spacing.sm }}>
         <Title>휴지통</Title>
         <Subtitle>

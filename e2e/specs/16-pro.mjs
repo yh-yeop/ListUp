@@ -212,10 +212,10 @@ export default async function run(t, env) {
   await page.getByLabel('파일 찾기').fill('안쪽');
   await page.getByRole('button', { name: '안쪽.txt 이(가) 있는 폴더 열기' }).click();
   await page.waitForURL((url) => url.searchParams.get('path') === '폴더');
-  const row = page.getByRole('button', { name: '안쪽.txt 내려받기' }).first();
+  const row = page.getByRole('button', { name: '안쪽.txt 미리 보기' }).first();
   await row.waitFor();
   const paint = await row.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const other = await page.getByRole('button', { name: 'b.txt 내려받기' }).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  const other = await page.getByRole('button', { name: 'b.txt 미리 보기' }).first().evaluate((el) => getComputedStyle(el).backgroundColor);
   t.must(paint !== other, `찾은 파일 줄을 칠해 보인다 (${paint} vs ${other})`);
 
   // 폴더 지우기도 되돌릴 수 있다 — 안의 파일을 읽은 내용대로 지우는 커밋 하나.

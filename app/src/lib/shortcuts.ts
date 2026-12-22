@@ -8,6 +8,10 @@ export { SHORTCUTS, parentPath, type ShortcutAction } from './pure/shortcuts';
 /** 단축키는 키보드가 있는 웹·PC 앱(웹 빌드)에서만. */
 export const shortcutsSupported = Platform.OS === 'web';
 
+/** 단축키를 글자로 알려 줄지 — 폰 브라우저처럼 손가락으로 쓰는 화면에서는 뜻 모를 글자다. */
+export const shortcutHints =
+  shortcutsSupported && typeof window !== 'undefined' && !window.matchMedia?.('(pointer: coarse)').matches;
+
 function isEditing(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.tagName !== 'string') return false;

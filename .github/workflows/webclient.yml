@@ -1,10 +1,9 @@
 # 따로 올리는 웹 클라이언트를 GitHub Pages 에 — https://yh-yeop.github.io/ListUp/
-# 릴리즈를 낼 때 그 태그로 빌드해 올린다(배포된 앱과 같은 판). 손으로 돌리면 고른 브랜치·태그로.
+# 릴리즈를 내면 release:publish 가 main 에서 이 워크플로를 부른다(그때 main = 방금 단 태그). 손으로 돌릴 때도 main 으로.
+# release 이벤트로는 돌지 않는다 — 그 실행은 태그에서 도는데 github-pages 환경은 main 의 배포만 받아 거부된다(v1.12.0 에서 겪음).
 name: Web client
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -24,8 +23,6 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
 
       - uses: actions/setup-node@v4
         with:

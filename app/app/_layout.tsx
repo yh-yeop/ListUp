@@ -3,6 +3,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { CrashScreen } from '../src/components/CrashScreen';
+import { HeaderHome } from '../src/components/HeaderHome';
 import { TelemetryConsent } from '../src/components/TelemetryConsent';
 import { ToastHost } from '../src/components/Toast';
 import { TransferHost } from '../src/components/TransferHost';
@@ -11,6 +13,9 @@ import { initTelemetry } from '../src/lib/telemetry';
 import { suggestUpdateOnce } from '../src/lib/updates';
 import { AuthProvider, useAuth } from '../src/state/auth';
 import { useTheme } from '../src/theme';
+
+/** 화면을 그리다 난 오류 — expo-router 가 흰 화면 대신 이것을 그린다. */
+export { CrashScreen as ErrorBoundary };
 
 /**
  * 저장된 토큰을 확인하는 동안에는 Stack 을 아직 그리지 않는다 — 화면이 먼저 뜨면
@@ -48,17 +53,21 @@ function RootNavigator() {
 
   return (
     <Stack
-      screenOptions={{
+      screenOptions={({ navigation, route }) => ({
         headerStyle: { backgroundColor: colors.surface },
         headerTintColor: colors.text,
         headerTitleStyle: { fontWeight: '600' },
         headerShadowVisible: false,
         contentStyle: { backgroundColor: colors.bg },
-      }}
+        // 새로고침·북마크·링크로 바로 들어오면 돌아갈 화면이 없어 뒤로 버튼도 없다 — 그때만 위 화면으로 가는 버튼을 둔다.
+        headerLeft: navigation.canGoBack()
+          ? undefined
+          : () => <HeaderHome routeName={route.name} repoId={(route.params as { repoId?: string } | undefined)?.repoId} />,
+      })}
     >
       {/* 로그인 전후 모두 접근하는 화면 */}
       <Stack.Screen name="index" options={{ headerShown: false }} />
-      <Stack.Screen name="servers" options={{ title: '서버' }} />
+      <Stack.Screen name="servers" options={{ title: '서버', headerLeft: undefined }} />
       <Stack.Screen name="server" options={{ title: '서버 추가' }} />
       {/* PC 앱 — 이 PC 에서 연 서버 */}
       <Stack.Screen name="host" options={{ title: '이 PC 서버' }} />
@@ -84,7 +93,7 @@ function RootNavigator() {
 
       {/* 로그인 후에만 */}
       <Stack.Protected guard={!!user}>
-        <Stack.Screen name="repos" options={{ title: 'ListUp' }} />
+        <Stack.Screen name="repos" options={{ title: 'ListUp', headerLeft: undefined }} />
         <Stack.Screen name="settings" options={{ title: '내 정보' }} />
         <Stack.Screen name="my-proposals" options={{ title: '내 제안' }} />
         <Stack.Screen name="link-device" options={{ title: '내 기기 연결' }} />
@@ -97,6 +106,7 @@ function RootNavigator() {
         <Stack.Screen name="repo/[repoId]/new-proposal" />
         <Stack.Screen name="repo/[repoId]/compare" />
         <Stack.Screen name="repo/[repoId]/versions" />
+        <Stack.Screen name="repo/[repoId]/preview" />
         <Stack.Screen name="repo/[repoId]/trash" />
         <Stack.Screen name="repo/[repoId]/activity" />
         <Stack.Screen name="proposal/[proposalId]" />

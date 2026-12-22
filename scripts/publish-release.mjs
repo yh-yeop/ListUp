@@ -169,4 +169,13 @@ git('tag', '-a', TAG, '-m', `ListUp ${VERSION}`);
 git('push', 'origin', TAG);
 await run('gh', ['release', 'create', TAG, ARCHIVE, APK, SETUP, BLOCKMAP, LATEST_UPLOAD, '--title', `ListUp ${VERSION}`, '--notes-file', NOTES]);
 
+// 웹 클라이언트(GitHub Pages)도 같은 판으로. Pages 환경이 main 의 배포만 받아 릴리즈 이벤트가 아니라 여기서 부른다.
+// 앱 릴리즈는 이미 나갔으므로 실패해도 멈추지 않고 손으로 돌릴 곳만 알린다.
+try {
+  await run('gh', ['workflow', 'run', 'webclient.yml', '--ref', 'main']);
+  say('웹 클라이언트 배포를 시작했습니다 (GitHub Actions 「Web client」 — 끝났는지는 거기서 확인하세요).');
+} catch (err) {
+  console.warn(`! 웹 클라이언트 배포를 시작하지 못했습니다: ${err.message}\n  Actions → Web client → Run workflow 를 main 으로 직접 돌리세요.`);
+}
+
 say(`\n완료: https://github.com/${REPO}/releases/tag/${TAG}`);

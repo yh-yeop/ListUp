@@ -36,7 +36,8 @@ import { SearchResults } from '../../../src/components/SearchResults';
 import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
 import { hasPendingShare, takePendingShare } from '../../../src/lib/share-inbox';
-import { parentPath, shortcutsSupported, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
+import { previewKind } from '../../../src/lib/pure/preview';
+import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
 import { useFileDrop, type DropPlan, type DroppedItem, type FileDropVia } from '../../../src/lib/file-drop';
 import { downloadFromRepo, pickFiles, pickFolder, type PickedFolder } from '../../../src/lib/files';
@@ -497,6 +498,17 @@ export default function RepoFilesScreen() {
     };
   }
 
+  /** 줄을 누르면 — 볼 수 있는 파일(그림·글)은 미리 보기로, 아니면 바로 받는다. */
+  function openFile(file: Pick<FileEntry, 'path' | 'name' | 'size' | 'mimeType'>) {
+    if (previewKind(file) === null) {
+      void download(file.path, file.name);
+      return;
+    }
+    const params = new URLSearchParams({ path: file.path });
+    if (snapshotId) params.set('snapshot', snapshotId);
+    router.push(`/repo/${repoId}/preview?${params.toString()}`);
+  }
+
   function openVersions(filePath: string) {
     router.push(`/repo/${repoId}/versions?path=${encodeURIComponent(filePath)}`);
   }
@@ -901,7 +913,10 @@ export default function RepoFilesScreen() {
           <View style={{ gap: spacing.sm }}>
             <Row style={{ justifyContent: 'space-between' }}>
               <Title style={{ flex: 1 }}>{repo.name}</Title>
-              <Badge label={ROLE_LABEL[repo.role]} tone={repo.role === 'owner' ? 'accent' : 'neutral'} />
+              {/* 내 파일함은 늘 나 혼자라 권한이 뜻이 없다. */}
+              {personal ? null : (
+                <Badge label={ROLE_LABEL[repo.role]} tone={repo.role === 'owner' ? 'accent' : 'neutral'} />
+              )}
             </Row>
             {repo.description ? <Body muted>{repo.description}</Body> : null}
             <Row gap={spacing.md} wrap>
@@ -1025,7 +1040,7 @@ export default function RepoFilesScreen() {
           <Input
             value={query}
             onChangeText={setQuery}
-            placeholder={shortcutsSupported ? '저장소 전체에서 파일 찾기 ( / )' : '저장소 전체에서 파일 찾기'}
+            placeholder={shortcutHints ? '저장소 전체에서 파일 찾기 ( / )' : '저장소 전체에서 파일 찾기'}
             accessibilityLabel="파일 찾기"
             ref={searchRef}
             autoCapitalize="none"
@@ -1042,6 +1057,7 @@ export default function RepoFilesScreen() {
               headId={repo.headSnapshotId}
               busyPath={busyPath}
               onDownload={(filePath, name) => void download(filePath, name)}
+              onOpenFile={openFile}
               onOpenFolder={(folder, filePath) => {
                 setQuery('');
                 openFolder(folder);
@@ -1341,9 +1357,9 @@ export default function RepoFilesScreen() {
                             </Pressable>
                           ) : (
                             <Pressable
-                              onPress={() => void download(file.path, file.name)}
+                              onPress={() => openFile(file)}
                               accessibilityRole="button"
-                              accessibilityLabel={`${file.name} 내려받기`}
+                              accessibilityLabel={`${file.name} ${previewKind(file) ? '미리 보기' : '내려받기'}`}
                               style={({ pressed }) => ({
                                 flexDirection: 'row',
                                 alignItems: 'center',

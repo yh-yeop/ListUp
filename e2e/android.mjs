@@ -450,6 +450,23 @@ try {
   const inbox = (await api(listup.url, '/api/inbox', {}, token)).json.repo;
   await until2(async () => (await getJson(`/api/repos/${inbox.id}/files`)).tree?.files?.some((f) => f.name === 'listup-share.txt'), '공유한 파일이 내 파일함에 올라간다', 90_000);
   t.ok('파일을 공유하면 내 파일함에 올라간다');
+
+  // 미리 보기 — 폰의 <Image> 는 로그인 헤더를 실어 직접 받고, 글은 폰 엔진의 TextDecoder 로 읽는다(웹과 길이 다르다).
+  const picture = new FormData();
+  picture.append('file', new Blob([fs.readFileSync(path.join(ROOT, 'app', 'assets', 'icon.png'))]), 'z-picture.png');
+  const put = await fetch(`${listup.url}/api/repos/${inbox.id}/files?path=z-picture.png`, { method: 'POST', headers: auth, body: picture });
+  if (!put.ok) throw new Error(`그림을 올리지 못했습니다 (${put.status})`);
+  await waitFor('내 파일함', { timeout: 30_000 });
+  await sleep(6_000); // 올리기 토스트가 줄을 가리지 않게
+  adb(['shell', 'input', 'swipe', '540', '1500', '540', '400', '400']);
+  await tap('listup-share.txt 미리 보기', { timeout: 30_000 });
+  await waitFor(/shared-bytes/, { timeout: 20_000 });
+  t.ok('글 파일을 누르면 앱 안에서 내용이 보인다');
+  await tap('다음 파일', { timeout: 10_000 });
+  await waitFor('z-picture.png 그림', { timeout: 20_000 });
+  await sleep(3_000);
+  if (dump().some((node) => /보여 주지 못했습니다/.test(node.text ?? ''))) throw new Error('그림 미리 보기가 실패했다');
+  t.ok('다음 파일로 넘기면 그림이 보인다');
 } catch (err) {
   failed += 1;
   say(`  ✗ ${err instanceof Error ? err.message : err}`);

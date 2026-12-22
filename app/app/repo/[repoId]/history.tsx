@@ -82,7 +82,7 @@ export default function HistoryScreen() {
         />
       }
     >
-      <Stack.Screen options={{ title: '변경 이력' }} />
+      <Stack.Screen options={{ title: state.data?.repo.name ?? '변경 이력' }} />
       <View style={{ gap: spacing.sm }}>
         <Title>변경 이력</Title>
         <Subtitle>

@@ -208,7 +208,7 @@ export default function MembersScreen() {
         />
       }
     >
-      <Stack.Screen options={{ title: '멤버' }} />
+      <Stack.Screen options={{ title: repo?.name ?? '멤버' }} />
       <Title>멤버</Title>
       <RepoNav repoId={repoId} openProposals={repo?.openProposalCount} />
 

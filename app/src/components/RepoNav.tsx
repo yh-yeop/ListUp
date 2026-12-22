@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, usePathname } from 'expo-router';
-import type { ComponentProps } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useRef, type ComponentProps } from 'react';
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { TOUCH_MIN, fontSize, radius, spacing, useTheme } from '../theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -29,6 +29,8 @@ export function RepoNav({
 }) {
   const { colors } = useTheme();
   const pathname = usePathname();
+  const scroller = useRef<ScrollView>(null);
+  const { width: windowWidth } = useWindowDimensions();
 
   const allTabs: Tab[] = [
     { key: 'files', label: '파일', icon: 'document-text-outline', href: `/repo/${repoId}` },
@@ -53,6 +55,7 @@ export function RepoNav({
     // 감싼 View 로 높이를 내용에 맞춘다.
     <View style={{ alignSelf: 'stretch' }}>
       <ScrollView
+        ref={scroller}
         horizontal
         showsHorizontalScrollIndicator={false}
         style={{ flexGrow: 0 }}
@@ -66,6 +69,16 @@ export function RepoNav({
             onPress={() => router.replace(tab.href as never)}
             accessibilityRole="tab"
             aria-selected={active}
+            // 좁은 폰에서 끝쪽 탭(변경 이력)을 열면 고른 탭이 화면 밖에 반쯤 걸린다 — 보이는 데까지 민다.
+            onLayout={
+              active
+                ? ({ nativeEvent }) => {
+                    // 넘친 만큼만 민다 — 다 보이는 탭까지 밀면 앞쪽 「파일」이 괜히 가려진다.
+                    const x = nativeEvent.layout.x + nativeEvent.layout.width - (windowWidth - spacing.lg * 2);
+                    if (x > 0) requestAnimationFrame(() => scroller.current?.scrollTo({ x, animated: false }));
+                  }
+                : undefined
+            }
             style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
@@ -128,6 +141,8 @@ export function Breadcrumb({
 }) {
   const { colors } = useTheme();
   const segments = path === '' ? [] : path.split('/');
+  // 맨 위에서는 갈 곳이 없다 — 홈 아이콘만 덩그러니 남기지 않는다.
+  if (segments.length === 0) return null;
 
   return (
     <View style={{ alignSelf: 'stretch' }}>
@@ -142,7 +157,7 @@ export function Breadcrumb({
             <Ionicons
               name="home"
               size={15}
-              color={segments.length === 0 ? colors.text : colors.textMuted}
+              color={colors.textMuted}
             />
           </Pressable>
           {segments.map((segment, index) => {
