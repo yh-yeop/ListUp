@@ -32,6 +32,7 @@ import { ProposalStatusBadge } from '../../src/components/ProposalStatusBadge';
 import { ApiError, api } from '../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess } from '../../src/lib/dialogs';
 import { downloadFile } from '../../src/lib/files';
+import { countChanges } from '../../src/lib/pure/confirm-text';
 import { useAsync } from '../../src/lib/useAsync';
 import { useAuth } from '../../src/state/auth';
 import { fontSize, monoFont, radius, spacing, useTheme } from '../../src/theme';
@@ -107,7 +108,7 @@ export default function ProposalDetailScreen() {
     if (!proposal) return;
     const ok = await confirmAction({
       title: '이 제안을 반영할까요?',
-      message: `${proposal.changes.length}개 파일이 저장소에 적용됩니다. 변경 이력에 남으므로 이전 버전은 그대로 볼 수 있습니다.`,
+      message: `${countChanges(proposal.changes)} — 저장소에 바로 적용됩니다. 변경 이력에 남으므로 이전 버전은 그대로 볼 수 있습니다.`,
       confirmLabel: '반영하기',
     });
     if (!ok) return;

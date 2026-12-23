@@ -29,7 +29,7 @@ import {
 import { RepoNav } from '../../../src/components/RepoNav';
 import { ApiError, api } from '../../../src/api/client';
 import { confirmAction, notifyError, notifySuccess } from '../../../src/lib/dialogs';
-import { describeRemoveMember, usableInvites } from '../../../src/lib/pure/confirm-text';
+import { describeDeleteRepo, describeRemoveMember, usableInvites } from '../../../src/lib/pure/confirm-text';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useAuth } from '../../../src/state/auth';
 import { fontSize, spacing, useTheme } from '../../../src/theme';
@@ -216,9 +216,9 @@ export default function MembersScreen() {
   }
 
   async function deleteRepo() {
+    if (!repo) return;
     const ok = await confirmAction({
-      title: '저장소를 삭제할까요?',
-      message: '모든 파일과 변경 이력이 사라집니다. 되돌릴 수 없습니다.',
+      ...describeDeleteRepo(repo),
       confirmLabel: '삭제',
       destructive: true,
     });

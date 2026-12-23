@@ -36,6 +36,7 @@ import { SearchResults } from '../../../src/components/SearchResults';
 import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/api/client';
 import { askStaleUpload, confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
 import { hasPendingShare, takePendingShare } from '../../../src/lib/share-inbox';
+import { describeDeleteFolder } from '../../../src/lib/pure/confirm-text';
 import { previewKind } from '../../../src/lib/pure/preview';
 import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
@@ -851,7 +852,7 @@ export default function RepoFilesScreen() {
     const ok = await confirmAction({
       title: isFolder ? '이 폴더를 지울까요?' : '이 파일을 지울까요?',
       message: isFolder
-        ? `${targetPath} 아래의 파일이 모두 사라집니다. 휴지통(변경 이력)에서 되돌릴 수 있습니다.`
+        ? describeDeleteFolder(targetPath, dirs.find((dir) => dir.path === targetPath)?.fileCount ?? null)
         : `${targetPath} 이(가) 목록에서 사라집니다. 휴지통(변경 이력)에서 되돌릴 수 있습니다.`,
       confirmLabel: '삭제',
       destructive: true,
