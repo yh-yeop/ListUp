@@ -9,7 +9,7 @@ import {
   rememberedBlobs,
   rememberedUpload,
 } from './upload-sessions';
-import type { CommitResult, UploadSession, UploadedBlob } from '@listup/shared';
+import type { UploadSession, UploadedBlob } from '@listup/shared';
 import { FileUnreadable, readPiece, readSlice } from './pure/chunk-reader';
 import { commitUploaded, type CommittedUpload } from './pure/commit-upload';
 import { isConnectionLoss } from './pure/request-retry';
