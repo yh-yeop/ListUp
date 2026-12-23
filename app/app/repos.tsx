@@ -5,7 +5,6 @@ import { Pressable, RefreshControl, View } from 'react-native';
 import {
   INBOX_REPO_NAME,
   ROLE_LABEL,
-  formatBytes,
   formatRelativeTime,
   type MyProposal,
   type RepoSummary,
@@ -32,6 +31,7 @@ import { useAsync } from '../src/lib/useAsync';
 import { useResumeRefresh } from '../src/lib/useResumeRefresh';
 import { useAuth } from '../src/state/auth';
 import { AccountNoticeCard } from '../src/components/AccountNoticeCard';
+import { StorageUse } from '../src/components/StorageUse';
 import { useKeyboardShortcuts } from '../src/lib/shortcuts';
 import { TOUCH_MIN, fontSize, spacing, useTheme } from '../src/theme';
 
@@ -65,8 +65,8 @@ export default function ReposScreen() {
 
   // 아직 만들지 않았어도 내 파일함이 있는 서버(API_LEVEL 8)면 카드를 보인다 — 누르면 /inbox 가 만든다.
   // 수준을 모르면(옛 서버 · 닿지 못함) 숨긴다.
-  const level = useAsync(async () => (await getServerLimits()).apiLevel, []);
-  const inboxAvailable = inbox !== null || (level.data ?? 0) >= 8;
+  const limits = useAsync(getServerLimits, []);
+  const inboxAvailable = inbox !== null || (limits.data?.apiLevel ?? 0) >= 8;
 
   // 이 기기가 내 파일함을 마지막으로 본 시각(lib/inbox-seen.ts) — 그 뒤에 바뀌었으면 카드에 「새로 옴」.
   // 목록을 새로 받을 때마다(내 파일함에 다녀온 뒤 포함) 다시 읽는다.
@@ -205,7 +205,7 @@ export default function ReposScreen() {
       </Row>
 
       {!state.loading && !state.error && inboxAvailable ? (
-        <InboxCard inbox={inbox} hasNew={inbox !== null && inboxHasNew(inbox.updatedAt, inboxSeen)} />
+        <InboxCard inbox={inbox} maxRepoBytes={limits.data?.maxRepoBytes} hasNew={inbox !== null && inboxHasNew(inbox.updatedAt, inboxSeen)} />
       ) : null}
 
       {mine.data && mine.data.length > 0 ? <MyProposalsLink proposals={mine.data} /> : null}
@@ -250,7 +250,7 @@ export default function ReposScreen() {
             />
           ) : null}
           {shown.map((repo) => (
-            <RepoCard key={repo.id} repo={repo} />
+            <RepoCard key={repo.id} repo={repo} maxRepoBytes={limits.data?.maxRepoBytes} />
           ))}
           {shown.length === 0 ? (
             <Card>
@@ -322,7 +322,15 @@ function MyProposalsLink({ proposals }: { proposals: MyProposal[] }) {
  * 맨 위에 늘 붙어 있는 내 파일함 — PC 와 폰 사이에 파일을 주고받는 나만의 자리. 아직 없으면(`inbox` 가 null)
  * /inbox 가 만들어서 연다. 「내 기기 연결」은 카드를 여는 버튼 밖에 둔다(버튼 안의 버튼은 웹에서 누를 수 없다).
  */
-function InboxCard({ inbox, hasNew }: { inbox: RepoSummary | null; hasNew: boolean }) {
+function InboxCard({
+  inbox,
+  hasNew,
+  maxRepoBytes,
+}: {
+  inbox: RepoSummary | null;
+  hasNew: boolean;
+  maxRepoBytes: number | null | undefined;
+}) {
   const { colors } = useTheme();
 
   return (
@@ -348,7 +356,7 @@ function InboxCard({ inbox, hasNew }: { inbox: RepoSummary | null; hasNew: boole
         {inbox ? (
           <Row gap={spacing.md} wrap>
             <Caption>파일 {inbox.fileCount}개</Caption>
-            <Caption>{formatBytes(inbox.totalSize)}</Caption>
+            <StorageUse repo={inbox} maxRepoBytes={maxRepoBytes} />
             <Caption>{formatRelativeTime(inbox.updatedAt)} 업데이트</Caption>
           </Row>
         ) : (
@@ -366,7 +374,7 @@ function InboxCard({ inbox, hasNew }: { inbox: RepoSummary | null; hasNew: boole
   );
 }
 
-function RepoCard({ repo }: { repo: RepoSummary }) {
+function RepoCard({ repo, maxRepoBytes }: { repo: RepoSummary; maxRepoBytes: number | null | undefined }) {
   const { colors } = useTheme();
 
   return (
@@ -397,7 +405,7 @@ function RepoCard({ repo }: { repo: RepoSummary }) {
 
         <Row gap={spacing.md} wrap>
           <Caption>파일 {repo.fileCount}개</Caption>
-          <Caption>{formatBytes(repo.totalSize)}</Caption>
+          <StorageUse repo={repo} maxRepoBytes={maxRepoBytes} />
           <Caption>멤버 {repo.memberCount}명</Caption>
           <Caption>{formatRelativeTime(repo.updatedAt)} 업데이트</Caption>
         </Row>

@@ -34,6 +34,7 @@ import { DirRow, FileRow, PickRow, iconForMime, type DirAction, type FileAction 
 import { InboxNotes } from '../../../src/components/InboxNotes';
 import { Breadcrumb, RepoNav } from '../../../src/components/RepoNav';
 import { SearchResults } from '../../../src/components/SearchResults';
+import { StorageUse } from '../../../src/components/StorageUse';
 import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/api/client';
 import { askStaleUpload, confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
 import { hasPendingShare, takePendingShare } from '../../../src/lib/share-inbox';
@@ -181,6 +182,9 @@ export default function RepoFilesScreen() {
     state.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finishedSeq]);
+
+  // 저장소 용량 한도 — 곁들이는 값이라 못 받으면 쓴 양만 보인다.
+  const limits = useAsync(getServerLimits, []);
 
   const repo = state.data?.repo;
   const tree = state.data?.tree;
@@ -1001,7 +1005,7 @@ export default function RepoFilesScreen() {
             <Row gap={spacing.md} wrap>
               {/* 개수·용량은 현재(head) 값이라 과거 시점 보기에서는 틀리므로 숨긴다. */}
               {snapshotId ? null : <Caption>파일 {repo.fileCount}개</Caption>}
-              {snapshotId ? null : <Caption>{formatBytes(repo.totalSize)}</Caption>}
+              {snapshotId ? null : <StorageUse repo={repo} maxRepoBytes={limits.data?.maxRepoBytes} />}
               {/* 내 파일함은 늘 혼자다. */}
               {personal ? <Caption>나만 봅니다</Caption> : <Caption>멤버 {repo.memberCount}명</Caption>}
             </Row>
