@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseLock } from './lock-subset.mjs';
 import { spawnNpm } from './run-npm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -90,6 +91,10 @@ const releasePkg = {
   allowScripts: rootPkg.allowScripts,
 };
 fs.writeFileSync(path.join(STAGE, 'package.json'), `${JSON.stringify(releasePkg, null, 2)}\n`);
+
+// 받는 사람의 npm install 이 그날의 최신이 아니라 테스트를 통과한 버전을 깔게.
+const rootLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+fs.writeFileSync(path.join(STAGE, 'package-lock.json'), `${JSON.stringify(releaseLock(rootLock, releasePkg), null, 2)}\n`);
 
 // 받는 사람이 가장 먼저 볼 것.
 fs.writeFileSync(

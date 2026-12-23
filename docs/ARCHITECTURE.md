@@ -416,7 +416,9 @@ desktop/src/
   N-API 라 같은 바이너리가 Node·Electron 양쪽에서 돕니다. 설정은 명령줄 서버와 같은 `LISTUP_*` 환경변수로 넘깁니다.
 - **묶기** (`scripts/desktop.mjs`) — main·preload 는 esbuild 로 CJS 하나씩, 서버는 우리 코드(server·shared)만 ESM
   하나로 묶고 npm 의존성은 밖에 둡니다. 설치본에서는 창 쪽이 app.asar, 서버와 그 의존성·서버 모드 웹은 resources 에
-  들어갑니다(electron-builder 가 extraResources 에서도 node_modules 를 걸러 afterPack 에서 넣습니다).
+  들어갑니다(electron-builder 가 extraResources 에서도 node_modules 를 걸러 afterPack 에서 넣습니다). 서버의 의존성은 루트
+  package-lock 에서 필요한 것만 뽑은 lock(`scripts/lock-subset.mjs`)으로 `npm ci` 해, 간접 의존성까지 테스트한 버전 그대로
+  담습니다. 서버 묶음(`npm run release`)에도 같은 방법으로 만든 lock 을 넣습니다.
 - **초대 링크** — 앱이 떠 있을 때 `listup://join` 을 누르면 창을 다시 불러오지 않고 경로만 보내(`onNavigate`) 앱이 옮겨
   갑니다 — 다시 불러오면 올리던 파일이 끊깁니다. 앱이 아직 듣고 있지 않으면(뜨는 중) 예전처럼 그 주소로 엽니다.
 - **"이 PC" 항목** — 들어가기는 서버 목록에 `http://localhost:<포트>` 를 `이 PC` 로 더해 곧장 붙습니다. 초대 링크는

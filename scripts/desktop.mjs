@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { serverRuntime } from './lock-subset.mjs';
 import { spawnNpm } from './run-npm.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,16 +44,11 @@ const rebuildWeb = (dist && !argv.includes('--no-web')) || argv.includes('--web'
 const version = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'package.json'), 'utf8')).version;
 /** 릴리즈를 올리는 GitHub 저장소 — 앱의 업데이트 확인과 같은 값(app.json 의 extra.updateRepo). */
 const updateRepo = JSON.parse(fs.readFileSync(path.join(ROOT, 'app', 'app.json'), 'utf8')).expo.extra?.updateRepo ?? 'yh-yeop/ListUp';
-const serverPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'server', 'package.json'), 'utf8'));
 /**
- * 서버를 돌리는 데 필요한 npm 의존성 — 우리 워크스페이스(shared)와 tsx(묶었으니 필요 없음)는 뺀다.
- * 버전은 지금 저장소에 설치돼 테스트를 통과한 그 버전으로 고정한다.
+ * 서버를 돌리는 데 필요한 npm 의존성. 간접 의존성까지 모두 루트 package-lock 의 버전 — 테스트를 통과한 그 조합 —
+ * 으로 고정한다.
  */
-const serverDeps = Object.fromEntries(
-  Object.keys(serverPkg.dependencies)
-    .filter((name) => !name.startsWith('@listup/') && name !== 'tsx')
-    .map((name) => [name, JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules', name, 'package.json'), 'utf8')).version]),
-);
+const runtime = serverRuntime(JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8')));
 
 const say = (m) => console.log(m);
 
@@ -98,7 +94,7 @@ await build({
   entryPoints: [path.join(DESKTOP, 'src', 'server-entry.ts')],
   outfile: path.join(OUT, 'server', 'server.mjs'),
   format: 'esm',
-  external: Object.keys(serverDeps),
+  external: Object.keys(runtime.pkg.dependencies),
 });
 fs.copyFileSync(path.join(ROOT, 'app', 'assets', 'icon.png'), path.join(OUT, 'icon.png'));
 
@@ -178,22 +174,10 @@ if (argv.includes('--no-launch')) {
   const serverDir = path.join(STAGE, 'server');
   fs.mkdirSync(serverDir, { recursive: true });
   fs.copyFileSync(path.join(OUT, 'server', 'server.mjs'), path.join(serverDir, 'server.mjs'));
-  fs.writeFileSync(
-    path.join(serverDir, 'package.json'),
-    `${JSON.stringify(
-      {
-        name: 'listup-server-runtime',
-        private: true,
-        type: 'module',
-        dependencies: serverDeps,
-        // better-sqlite3 는 N-API 바이너리가 들어 있다 — node-gyp 로 다시 빌드하지 않는다.
-        allowScripts: { 'better-sqlite3': false },
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  await runNpm(['install', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts'], { cwd: serverDir });
+  fs.writeFileSync(path.join(serverDir, 'package.json'), `${JSON.stringify(runtime.pkg, null, 2)}\n`);
+  fs.writeFileSync(path.join(serverDir, 'package-lock.json'), `${JSON.stringify(runtime.lock, null, 2)}\n`);
+  // ci — lock 에 적힌 것만, 내용(integrity)까지 견주어 깐다. 어긋나면 다른 것을 까는 대신 멈춘다.
+  await runNpm(['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts'], { cwd: serverDir });
   // better-sqlite3 는 모든 OS 의 바이너리와 SQLite 소스를 담고 온다 — Windows x64 것만 남긴다.
   const sqlite = path.join(serverDir, 'node_modules', 'better-sqlite3');
   for (const name of ['deps', 'src', 'build']) fs.rmSync(path.join(sqlite, name), { recursive: true, force: true });
