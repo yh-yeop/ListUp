@@ -375,7 +375,7 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
       ).run(snapshotId, now, now, user.id, user.id, now, proposalId);
 
       return snapshotId;
-    })();
+    }).immediate();
 
     return { proposal: detail(ctx, proposalId), snapshotId: merged };
   });

@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { UPLOAD_CHUNK_BYTES, baseName, hasRole, type UploadSession, type UploadedBlob } from '@listup/shared';
 import type { AppContext } from '../context.ts';
-import { badRequest, conflict, notFound, tooLarge } from '../lib/errors.ts';
+import { ApiError, badRequest, conflict, notFound, tooLarge } from '../lib/errors.ts';
 import { newId } from '../lib/ids.ts';
 import { DEFAULT_MIME, mimeForPath } from '../lib/mime.ts';
 import { body, requireUser, requiredString } from '../lib/request.ts';
+import { insertBlobRows, recordBlob } from '../services/blobs.ts';
 import { requireAccess } from '../services/repos.ts';
 
 /**
@@ -111,6 +112,9 @@ export async function registerUploadRoutes(app: FastifyInstance, ctx: AppContext
 
   app.get('/uploads/:uploadId', async (req) => ({ upload: toSession(requireSession(req).row) }));
 
+  /** 지금 쓰는 세션이라고 적는다 — 오래 쉬다 이어 보내는 세션을 받는 도중에 GC 가 멈춘 것으로 보고 치우지 않게. */
+  const touch = (id: string) => db.prepare(`UPDATE upload_sessions SET updated_at = ? WHERE id = ?`).run(Date.now(), id);
+
   /** 이 세션을 한 요청씩만 — 같은 세션에 조각이 동시에 오면 파일이 섞인다. */
   const busy = new Set<string>();
 
@@ -143,6 +147,7 @@ export async function registerUploadRoutes(app: FastifyInstance, ctx: AppContext
     }
     busy.add(row.id);
     try {
+      touch(row.id);
       const received = await blobs.appendChunk(
         row.id,
         offset,
@@ -168,47 +173,46 @@ export async function registerUploadRoutes(app: FastifyInstance, ctx: AppContext
       requireAccess(db, hit.repoId, user.id, 'viewer');
       return reply.code(201).send({ blob: hit.blob });
     }
-    const { row, role } = requireSession(req);
+    const { row } = requireSession(req);
     if (row.received !== row.size) {
       throw conflict('아직 다 받지 못했습니다.', { received: row.received, size: row.size });
     }
     if (busy.has(row.id)) throw conflict('이 세션에 조각을 받는 중입니다.', { received: row.received });
     busy.add(row.id);
     try {
+      touch(row.id);
       const stored = await blobs.completeSession(row.id, row.size);
       const mimeType = row.name ? mimeForPath(row.name) : DEFAULT_MIME;
       const now = Date.now();
-      const isNewBlob =
-        db.prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM blobs WHERE hash = ?`).get(stored.hash) === undefined;
-      const record = db.transaction(() => {
-        const already = db
-          .prepare<[string, string], { ok: number }>(`SELECT 1 AS ok FROM repo_blobs WHERE repo_id = ? AND hash = ?`)
-          .get(row.repo_id, stored.hash);
-        // 같은 내용을 같은 저장소에 다시 올린 것은 새로 저장되지 않으므로 세지 않는다.
-        if (!already && !hasRole(role, 'editor') && stagedBytes(user.id) + stored.size > config.maxStagingBytesPerDay) {
-          throw quotaError();
-        }
-        db.prepare(
-          `INSERT INTO blobs (hash, size, mime_type, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO UPDATE SET created_at = excluded.created_at`,
-        ).run(stored.hash, stored.size, mimeType, now);
-        db.prepare(
-          `INSERT OR IGNORE INTO repo_blobs (repo_id, hash, uploaded_by, created_at) VALUES (?, ?, ?, ?)`,
-        ).run(row.repo_id, stored.hash, user.id, now);
-        db.prepare(`DELETE FROM upload_sessions WHERE id = ?`).run(row.id);
-      });
       try {
-        record();
+        recordBlob(ctx, stored, () => {
+          // 해시를 구하는 동안 저장소에서 빠졌을 수 있다.
+          const { role } = requireAccess(db, row.repo_id, user.id, 'viewer');
+          const already = db
+            .prepare<[string, string], { ok: number }>(`SELECT 1 AS ok FROM repo_blobs WHERE repo_id = ? AND hash = ?`)
+            .get(row.repo_id, stored.hash);
+          // 같은 내용을 같은 저장소에 다시 올린 것은 새로 저장되지 않으므로 세지 않는다.
+          if (!already && !hasRole(role, 'editor') && stagedBytes(user.id) + stored.size > config.maxStagingBytesPerDay) {
+            throw quotaError();
+          }
+          insertBlobRows(db, stored, { repoId: row.repo_id, userId: user.id, mimeType, now });
+          db.prepare(`DELETE FROM upload_sessions WHERE id = ?`).run(row.id);
+        });
       } catch (err) {
-        // 세션 파일은 이미 blob 자리로 옮겨졌으니 세션도 끝낸다. 이 요청이 처음 만든 blob 이면 지운다
-        // (DB 에 기록되지 않았으므로 두면 디스크만 차지한다).
-        db.prepare(`DELETE FROM upload_sessions WHERE id = ?`).run(row.id);
-        if (isNewBlob) await blobs.remove(stored.hash);
+        // 거절(한도·권한)이면 다시 불러도 같으므로 세션을 끝낸다. 디스크·DB 오류면 세션을 그대로 두어 앱이 complete 를
+        // 다시 부를 수 있게 한다 — 끝내면 다 올린 파일을 처음부터 다시 보내야 한다.
+        if (err instanceof ApiError) {
+          db.prepare(`DELETE FROM upload_sessions WHERE id = ?`).run(row.id);
+          await blobs.removeSession(row.id);
+        }
         throw err;
       }
       const blob: UploadedBlob = { hash: stored.hash, size: stored.size, mimeType, name: row.name };
       // 기록까지 된 것만 기억한다 — 한도 초과로 기록이 실패한 결과를 다시 주면 없는 blob 을 가리킨다.
       pruneCompleted(now);
       recentlyCompleted.set(row.id, { userId: user.id, repoId: row.repo_id, blob, at: now });
+      // 같은 내용이 이미 있었으면 세션 파일이 남아 있다. 못 지워도 끝난 것이고, GC 가 기록 없는 세션 파일을 치운다.
+      await blobs.removeSession(row.id).catch(() => {});
       return reply.code(201).send({ blob });
     } finally {
       busy.delete(row.id);

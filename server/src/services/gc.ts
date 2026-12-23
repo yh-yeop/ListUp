@@ -12,7 +12,9 @@
  * 참조되지 않으므로, 올리는 도중에 지워지지 않도록 `minAgeMs` 만큼 유예를 둔다.
  */
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { sweepDeviceLinks } from './device-links.ts';
 import type { AppContext } from '../context.ts';
 
@@ -34,12 +36,22 @@ interface BlobRow {
   size: number;
 }
 
+/** 어디에서도 참조하지 않는 blob — `b` 는 blobs. */
+const UNREFERENCED = `
+      NOT EXISTS (SELECT 1 FROM repo_files f WHERE f.blob_hash = b.hash)
+  AND NOT EXISTS (SELECT 1 FROM snapshot_changes s WHERE s.blob_hash = b.hash)
+  AND NOT EXISTS (SELECT 1 FROM snapshot_changes s WHERE s.prev_blob_hash = b.hash)
+  AND NOT EXISTS (SELECT 1 FROM proposal_changes c WHERE c.blob_hash = b.hash)`;
+
+/** 트랜잭션 하나에서 지우는 수. 쓰기 잠금과 이벤트 루프를 오래 잡지 않게 나눈다. */
+const BATCH = 50;
+
 /**
- * 한 번 정리한다. 서버가 돌고 있는 중에 불러도 된다 —
- * 지울 대상을 DB 에서 먼저 확정(트랜잭션)하고, 그 뒤에 파일을 지운다.
+ * 한 번 정리한다. 서버가 돌고 있는 중에(다른 프로세스에서도) 불러도 된다 — 지우기 직전에 쓰기 잠금 안에서
+ * 다시 확인하고, 올리는 쪽도 같은 잠금 안에서 파일을 놓는다(services/blobs.ts).
  */
 export async function collectGarbage(ctx: AppContext, minAgeMs: number): Promise<GcResult> {
-  const { db, blobs } = ctx;
+  const { db } = ctx;
   const cutoff = Date.now() - minAgeMs;
   const result: GcResult = { removed: 0, freedBytes: 0, orphanFiles: 0, failed: 0, staleUploads: 0 };
   result.staleUploads = await sweepUploadSessions(ctx, cutoff);
@@ -49,48 +61,70 @@ export async function collectGarbage(ctx: AppContext, minAgeMs: number): Promise
   sweepDeviceLinks(db);
 
   const candidates = db
-    .prepare<[number], BlobRow>(
-      `SELECT b.hash, b.size
-         FROM blobs b
-        WHERE b.created_at < ?
-          AND NOT EXISTS (SELECT 1 FROM repo_files f WHERE f.blob_hash = b.hash)
-          AND NOT EXISTS (SELECT 1 FROM snapshot_changes s WHERE s.blob_hash = b.hash)
-          AND NOT EXISTS (SELECT 1 FROM snapshot_changes s WHERE s.prev_blob_hash = b.hash)
-          AND NOT EXISTS (SELECT 1 FROM proposal_changes c WHERE c.blob_hash = b.hash)`,
-    )
+    .prepare<[number], BlobRow>(`SELECT b.hash, b.size FROM blobs b WHERE b.created_at < ? AND ${UNREFERENCED}`)
     .all(cutoff);
 
-  if (candidates.length > 0) {
+  for (let from = 0; from < candidates.length; from += BATCH) {
     // DB 를 먼저 정리한다. 파일을 먼저 지우면 그 사이 실패했을 때 "행은 있는데 파일이 없는"
     // 상태가 되어 다운로드가 깨진다. 반대 순서라면 최악이라도 고아 파일이 남고, 아래 2단계가 줍는다.
-    const purge = db.transaction((rows: BlobRow[]) => {
-      const dropRefs = db.prepare(`DELETE FROM repo_blobs WHERE hash = ?`);
-      const dropBlob = db.prepare(`DELETE FROM blobs WHERE hash = ?`);
-      for (const row of rows) {
-        dropRefs.run(row.hash);
-        dropBlob.run(row.hash);
-      }
-    });
-    purge(candidates);
-
-    // 파일을 하나씩 지우는 동안 같은 내용이 다시 올라올 수 있다. 업로드는 이미 있는 파일을 그대로 쓰므로(storage.ts
-    // moveIntoPlace) 그때 지우면 기록만 있고 내용이 없는 파일이 된다 — 지우기 직전에 기록이 되살아났는지 본다.
-    const revived = db.prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM blobs WHERE hash = ?`);
-    for (const row of candidates) {
-      if (revived.get(row.hash)) continue;
-      try {
-        await blobs.remove(row.hash);
-        result.removed += 1;
-        result.freedBytes += row.size;
-      } catch {
-        // 파일을 못 지웠으면 DB 기록은 이미 없으므로 아래 2단계가 다음 번에 줍는다.
-        result.failed += 1;
-      }
+    const dropped = dropUnreferenced(ctx, candidates.slice(from, from + BATCH), cutoff);
+    await setImmediate();
+    const { removed, failed } = unlinkUnrecorded(ctx, dropped);
+    result.failed += failed;
+    for (const row of removed) {
+      result.removed += 1;
+      result.freedBytes += row.size;
     }
+    await setImmediate();
   }
 
   result.orphanFiles = await sweepOrphanFiles(ctx, cutoff);
   return result;
+}
+
+/** 아직도 참조가 없고 오래된 것만 기록을 지우고, 지운 것을 돌려준다. 고른 뒤에 다시 올라왔거나 제안·커밋에 담겼을 수 있다. */
+export function dropUnreferenced({ db }: AppContext, rows: BlobRow[], cutoff: number): BlobRow[] {
+  const still = db.prepare<[string, number], { ok: number }>(
+    `SELECT 1 AS ok FROM blobs b WHERE b.hash = ? AND b.created_at < ? AND ${UNREFERENCED}`,
+  );
+  const dropRefs = db.prepare(`DELETE FROM repo_blobs WHERE hash = ?`);
+  const dropBlob = db.prepare(`DELETE FROM blobs WHERE hash = ?`);
+  return db
+    .transaction(() =>
+      rows.filter((row) => {
+        if (!still.get(row.hash, cutoff)) return false;
+        dropRefs.run(row.hash);
+        dropBlob.run(row.hash);
+        return true;
+      }),
+    )
+    .immediate();
+}
+
+/** 기록이 없는 blob 의 파일을 지운다. 기록을 지운 사이 같은 내용이 다시 올라왔으면(행이 되살아났으면) 남긴다. */
+export function unlinkUnrecorded<T extends { hash: string }>(
+  { db, blobs }: AppContext,
+  rows: T[],
+): { removed: T[]; failed: number } {
+  if (rows.length === 0) return { removed: [], failed: 0 };
+  const recorded = db.prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM blobs WHERE hash = ?`);
+  return db
+    .transaction(() => {
+      let failed = 0;
+      const removed = rows.filter((row) => {
+        if (recorded.get(row.hash)) return false;
+        try {
+          blobs.removeSync(row.hash);
+          return true;
+        } catch {
+          // 기록은 이미 없으므로 고아 파일 정리가 다음 번에 줍는다.
+          failed += 1;
+          return false;
+        }
+      });
+      return { removed, failed };
+    })
+    .immediate();
 }
 
 /**
@@ -101,64 +135,74 @@ async function sweepUploadSessions(ctx: AppContext, cutoff: number): Promise<num
   const stale = ctx.db
     .prepare<[number], { id: string }>(`SELECT id FROM upload_sessions WHERE updated_at < ?`)
     .all(cutoff);
+  // 고른 뒤에 조각이 다시 오기 시작했을 수 있으므로 시각을 한 번 더 본다.
+  const drop = ctx.db.prepare(`DELETE FROM upload_sessions WHERE id = ? AND updated_at < ?`);
+  let removed = 0;
   for (const { id } of stale) {
-    ctx.db.prepare(`DELETE FROM upload_sessions WHERE id = ?`).run(id);
+    if (drop.run(id, cutoff).changes === 0) continue;
     await ctx.blobs.removeSession(id);
+    removed += 1;
   }
-  const live = new Set(
-    ctx.db.prepare<[], { id: string }>(`SELECT id FROM upload_sessions`).all().map((row) => row.id),
-  );
+  const live = ctx.db.prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM upload_sessions WHERE id = ?`);
   const tmp = path.join(ctx.config.blobDir, 'tmp');
-  for (const entry of readDirSafe(tmp)) {
+  for (const entry of await readDirSafe(tmp)) {
     if (!entry.isFile() || !entry.name.startsWith('session_')) continue;
     const id = entry.name.slice('session_'.length);
-    if (live.has(id)) continue;
+    if (live.get(id)) continue;
     try {
-      if (fs.statSync(path.join(tmp, entry.name)).mtimeMs >= cutoff) continue;
+      if ((await fsp.stat(path.join(tmp, entry.name))).mtimeMs >= cutoff) continue;
       // removeSession 으로 지워 BlobStore 가 이 세션에 들고 있던 이어 계산 해시도 같이 놓게 한다.
       await ctx.blobs.removeSession(id);
     } catch {
       // 방금 완료돼 옮겨 갔을 수 있다.
     }
   }
-  return stale.length;
+  return removed;
 }
 
 /**
- * DB 에 없는 blob 파일을 지운다. GC 가 파일 삭제 도중 끊겼거나, 업로드가 저장까지 갔는데
- * 트랜잭션이 실패한 경우에 남는다. 임시 파일(`tmp/`)은 BlobStore 가 따로 정리한다.
+ * DB 에 없는 blob 파일을 지운다. GC 가 파일 삭제 도중 끊겼거나, 파일을 놓은 뒤 커밋이 실패한
+ * 경우에 남는다. 임시 파일(`tmp/`)은 BlobStore 가 따로 정리한다.
+ * 폴더가 6만 개까지 늘 수 있으므로 하나씩 비동기로 훑는다 — 그동안 요청을 받을 수 있게.
  */
 async function sweepOrphanFiles(ctx: AppContext, cutoff: number): Promise<number> {
   const root = ctx.config.blobDir;
-  const known = ctx.db.prepare<[], { hash: string }>(`SELECT hash FROM blobs`).all();
-  const keep = new Set(known.map((row) => row.hash));
+  const recorded = ctx.db.prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM blobs WHERE hash = ?`);
 
   let removed = 0;
-  for (const first of readDirSafe(root)) {
+  for (const first of await readDirSafe(root)) {
     if (first.name === 'tmp' || !first.isDirectory()) continue;
-    for (const second of readDirSafe(path.join(root, first.name))) {
+    for (const second of await readDirSafe(path.join(root, first.name))) {
       if (!second.isDirectory()) continue;
       const dir = path.join(root, first.name, second.name);
-      for (const entry of readDirSafe(dir)) {
-        if (!entry.isFile() || keep.has(entry.name)) continue;
-        const filePath = path.join(dir, entry.name);
-        try {
-          // 방금 만들어진 파일은 지금 업로드 중일 수 있다.
-          if (fs.statSync(filePath).mtimeMs >= cutoff) continue;
-          fs.rmSync(filePath, { force: true });
-          removed += 1;
-        } catch {
-          // 다른 요청이 방금 옮겨 갔을 수 있다 — 다음 번에 다시 본다.
-        }
-      }
+      const orphans = (await readDirSafe(dir)).filter((entry) => entry.isFile() && !recorded.get(entry.name));
+      if (orphans.length === 0) continue;
+      // 훑는 사이 그 내용이 올라왔을 수 있다 — 지우는 순간에 쓰기 잠금 안에서 다시 본다.
+      removed += ctx.db
+        .transaction(() => {
+          let count = 0;
+          for (const { name } of orphans) {
+            if (recorded.get(name)) continue;
+            const filePath = path.join(dir, name);
+            try {
+              if (fs.statSync(filePath).mtimeMs >= cutoff) continue;
+              fs.rmSync(filePath, { force: true });
+              count += 1;
+            } catch {
+              // 다른 GC 가 방금 지웠을 수 있다 — 다음 번에 다시 본다.
+            }
+          }
+          return count;
+        })
+        .immediate();
     }
   }
   return removed;
 }
 
-function readDirSafe(dir: string): fs.Dirent[] {
+async function readDirSafe(dir: string): Promise<fs.Dirent[]> {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true });
+    return await fsp.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }

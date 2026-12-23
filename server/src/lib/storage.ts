@@ -11,8 +11,16 @@ export interface StoredBlob {
   size: number;
 }
 
-/** 나눠 올리기 완료 결과. `rehashed` 는 이어 계산한 해시가 없어 세션 파일을 처음부터 다시 읽었는지. */
-export interface CompletedSession extends StoredBlob {
+/**
+ * 다 받아 해시까지 구했지만 아직 자기 자리에 놓지 않은 파일. DB 행을 쓰는 트랜잭션 끝에서 `place` 로 놓고
+ * (services/blobs.ts recordBlob), 그 뒤에는 성패와 상관없이 `discard` 로 남은 임시 파일을 치운다.
+ */
+export interface StagedBlob extends StoredBlob {
+  tmpPath: string;
+}
+
+/** 나눠 올리기를 다 받은 결과. `rehashed` 는 이어 계산한 해시가 없어 세션 파일을 처음부터 다시 읽었는지. */
+export interface CompletedSession extends StagedBlob {
   rehashed: boolean;
 }
 
@@ -28,6 +36,9 @@ export class BlobStore {
    * 다시 켜거나 순서가 어긋나면 비고, 그때는 completeSession 이 전체를 다시 읽는다.
    */
   private readonly hashers = new Map<string, { hasher: Hash; bytes: number }>();
+
+  /** 방금 `place` 가 임시 파일을 옮겨 놓은 것 — 트랜잭션이 커밋에 실패하면 `unplace` 가 되돌린다. */
+  private readonly moved = new WeakSet<StagedBlob>();
 
   constructor(private readonly root: string) {}
 
@@ -48,11 +59,8 @@ export class BlobStore {
     }
   }
 
-  /**
-   * 스트림을 임시 파일에 받아 해시를 구한 뒤 최종 위치로 rename 한다.
-   * 이미 같은 해시가 있으면 임시 파일을 버린다.
-   */
-  async writeStream(stream: Readable, maxBytes: number): Promise<StoredBlob> {
+  /** 스트림을 임시 파일에 받아 해시를 구한다. 자리에 놓는 것은 `place` — DB 행과 한 트랜잭션에서. */
+  async writeStream(stream: Readable, maxBytes: number): Promise<StagedBlob> {
     await fsp.mkdir(this.tmpDir, { recursive: true });
     const tmpPath = path.join(
       this.tmpDir,
@@ -92,28 +100,37 @@ export class BlobStore {
       throw err;
     }
 
-    const hash = hasher.digest('hex');
-    await this.moveIntoPlace(tmpPath, hash, size);
-    return { hash, size };
+    return { hash: hasher.digest('hex'), size, tmpPath };
   }
 
-  /** 다 받은 임시 파일을 콘텐츠 주소 자리로 옮긴다. 실패하면 임시 파일을 지운다. */
-  private async moveIntoPlace(tmpPath: string, hash: string, size: number): Promise<void> {
-    const finalPath = this.pathFor(hash);
+  /**
+   * 다 받은 파일을 콘텐츠 주소 자리에 놓는다. **DB 행을 쓰는 IMMEDIATE 트랜잭션의 마지막에** 부른다 — 파일을 지우는 GC 도
+   * 같은 쓰기 잠금 안에서 지우므로, 파일과 행이 늘 함께 생기고 함께 사라진다(다른 프로세스의 `npm run gc` 까지).
+   * 그래서 동기다: 비동기면 트랜잭션이 열린 채 다른 요청이 끼어든다.
+   */
+  place(staged: StagedBlob): void {
+    const finalPath = this.pathFor(staged.hash);
+    // 이미 존재하면 내용이 같으므로 굳이 덮어쓰지 않는다.
+    // 단, 크기가 다르면(이전 쓰기가 중간에 끊긴 손상본) 방금 받은 것으로 교체한다.
+    if (fs.statSync(finalPath, { throwIfNoEntry: false })?.size === staged.size) return;
+    fs.mkdirSync(path.dirname(finalPath), { recursive: true });
+    fs.renameSync(staged.tmpPath, finalPath);
+    this.moved.add(staged);
+  }
+
+  /** `place` 뒤 커밋이 실패했을 때 파일을 임시 자리로 되돌린다 — 나눠 올리기 세션이 complete 를 다시 부를 수 있게. */
+  unplace(staged: StagedBlob): void {
+    if (!this.moved.delete(staged)) return;
     try {
-      await fsp.mkdir(path.dirname(finalPath), { recursive: true });
-      // 이미 존재하면 내용이 같으므로 굳이 덮어쓰지 않는다.
-      // 단, 크기가 다르면(이전 쓰기가 중간에 끊긴 손상본) 방금 받은 것으로 교체한다.
-      const existing = await fsp.stat(finalPath).catch(() => null);
-      if (existing && existing.size === size) {
-        await fsp.rm(tmpPath, { force: true });
-      } else {
-        await fsp.rename(tmpPath, finalPath);
-      }
-    } catch (err) {
-      await fsp.rm(tmpPath, { force: true });
-      throw err;
+      fs.renameSync(this.pathFor(staged.hash), staged.tmpPath);
+    } catch {
+      // 되돌리지 못하면 행 없는 파일로 남고 GC 가 줍는다.
     }
+  }
+
+  /** 남은 임시 파일을 지운다. `place` 가 옮겨 갔으면 아무 일도 없다. 못 지워도 올리기는 끝난 것이다 — 기동 때 치운다. */
+  async discard(staged: StagedBlob): Promise<void> {
+    await fsp.rm(staged.tmpPath, { force: true }).catch(() => {});
   }
 
   // -------------------------------------------------------------------------
@@ -164,31 +181,26 @@ export class BlobStore {
   }
 
   /**
-   * 세션 파일의 해시를 구해 콘텐츠 주소 자리로 옮긴다. 이어 계산한 해시가 끝(size)까지 와 있으면 그것을
-   * 쓰고, 아니면(서버 재시작·순서 어긋남) 파일을 처음부터 다시 읽는다.
+   * 다 받은 세션 파일의 해시를 구한다. 이어 계산한 해시가 끝(size)까지 와 있으면 그것을 쓰고, 아니면(서버 재시작·순서
+   * 어긋남) 파일을 처음부터 다시 읽는다. 세션 파일과 이어 계산은 그대로 둔다 — 놓다가 실패하면 다시 부를 수 있게.
+   * 끝났으면 `removeSession`.
    */
   async completeSession(id: string, size: number): Promise<CompletedSession> {
-    const filePath = this.sessionPath(id);
-    // 성공하든 실패하든 이 세션의 이어 계산은 끝이다 — 실패하면 moveIntoPlace 가 세션 파일도 지운다.
-    const entry = this.hashers.get(id);
-    this.hashers.delete(id);
-    const stat = await fsp.stat(filePath);
+    const tmpPath = this.sessionPath(id);
+    const stat = await fsp.stat(tmpPath);
     if (stat.size !== size) throw new Error(`세션 파일 크기가 기록과 다릅니다 (${stat.size} ≠ ${size}).`);
-    let hash: string;
-    const rehashed = !entry || entry.bytes !== size;
-    if (!rehashed) {
-      hash = entry.hasher.digest('hex');
-    } else {
-      const hasher = createHash('sha256');
-      await pipeline(fs.createReadStream(filePath), async function* (source: AsyncIterable<Buffer>) {
-        for await (const chunk of source) hasher.update(chunk);
-      });
-      hash = hasher.digest('hex');
+    const entry = this.hashers.get(id);
+    if (entry && entry.bytes === size) {
+      return { hash: entry.hasher.copy().digest('hex'), size, tmpPath, rehashed: false };
     }
-    await this.moveIntoPlace(filePath, hash, size);
-    return { hash, size, rehashed };
+    const hasher = createHash('sha256');
+    await pipeline(fs.createReadStream(tmpPath), async function* (source: AsyncIterable<Buffer>) {
+      for await (const chunk of source) hasher.update(chunk);
+    });
+    return { hash: hasher.digest('hex'), size, tmpPath, rehashed: true };
   }
 
+  /** 세션 파일과 이어 계산을 놓는다 — 취소했거나, 끝나서 파일이 자리로 옮겨 간 뒤. */
   async removeSession(id: string): Promise<void> {
     this.hashers.delete(id);
     await fsp.rm(this.sessionPath(id), { force: true });
@@ -204,9 +216,9 @@ export class BlobStore {
     return fs.createReadStream(this.pathFor(hash), range);
   }
 
-  /** 어떤 스냅샷/제안에서도 참조하지 않는 blob 파일 제거. */
-  async remove(hash: string): Promise<void> {
-    await fsp.rm(this.pathFor(hash), { force: true });
+  /** blob 파일 제거. `place` 와 같은 이유로 동기 — DB 에 행이 없음을 확인한 IMMEDIATE 트랜잭션 안에서만 부른다. */
+  removeSync(hash: string): void {
+    fs.rmSync(this.pathFor(hash), { force: true });
   }
 
   /**

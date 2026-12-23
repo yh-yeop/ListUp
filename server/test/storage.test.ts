@@ -5,10 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
-import { BlobStore } from '../src/lib/storage.ts';
+import { BlobStore, type CompletedSession } from '../src/lib/storage.ts';
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const MAX = 1024 * 1024;
+/** 임시 파일 경로를 뺀 결과. */
+const pick = ({ hash, size, rehashed }: CompletedSession) => ({ hash, size, rehashed });
 
 /** 앞부분만 보내고 끊기는 조각 — 회선이 중간에 끊긴 PUT 흉내. */
 function brokenStream(data: Buffer): Readable {
@@ -46,8 +48,10 @@ describe('BlobStore 나눠 올리기 — 해시 이어 계산', () => {
     await store.createSession('a');
     await sendAll(store, 'a');
     const done = await store.completeSession('a', data.length);
-    assert.deepEqual(done, { hash: sha256(data), size: data.length, rehashed: false });
+    assert.deepEqual(pick(done), { hash: sha256(data), size: data.length, rehashed: false });
+    store.place(done);
     assert.equal(fs.readFileSync(store.pathFor(done.hash)).equals(data), true);
+    await store.removeSession('a');
     assert.equal(store.trackedSessions, 0, 'complete 뒤에는 이어 계산을 놓는다');
   });
 
@@ -61,7 +65,8 @@ describe('BlobStore 나눠 올리기 — 해시 이어 계산', () => {
     assert.equal(store.trackedSessions, 1);
     await sendAll(store, 'c', 1);
     const done = await store.completeSession('c', data.length);
-    assert.deepEqual(done, { hash: sha256(data), size: data.length, rehashed: false });
+    assert.deepEqual(pick(done), { hash: sha256(data), size: data.length, rehashed: false });
+    await store.removeSession('c');
   });
 
   it('서버를 다시 켜면(새 인스턴스) 이어 계산이 없어 전체를 다시 읽고, 해시는 같다', async () => {
@@ -69,7 +74,7 @@ describe('BlobStore 나눠 올리기 — 해시 이어 계산', () => {
     await sendAll(store, 'd');
     const restarted = new BlobStore(root);
     const done = await restarted.completeSession('d', data.length);
-    assert.deepEqual(done, { hash: sha256(data), size: data.length, rehashed: true });
+    assert.deepEqual(pick(done), { hash: sha256(data), size: data.length, rehashed: true });
     await store.removeSession('d');
   });
 
@@ -81,13 +86,14 @@ describe('BlobStore 나눠 올리기 — 해시 이어 계산', () => {
     await sendAll(store, 'e', 1);
     assert.equal(store.trackedSessions, 0);
     const done = await store.completeSession('e', data.length);
-    assert.deepEqual(done, { hash: sha256(data), size: data.length, rehashed: true });
+    assert.deepEqual(pick(done), { hash: sha256(data), size: data.length, rehashed: true });
   });
 
   it('빈 파일도 이어 계산한 해시로 끝난다', async () => {
     await store.createSession('empty');
     const done = await store.completeSession('empty', 0);
-    assert.deepEqual(done, { hash: sha256(Buffer.alloc(0)), size: 0, rehashed: false });
+    assert.deepEqual(pick(done), { hash: sha256(Buffer.alloc(0)), size: 0, rehashed: false });
+    await store.removeSession('empty');
   });
 
   it('removeSession 뒤에는 이어 계산 항목이 남지 않는다', async () => {

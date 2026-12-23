@@ -15,6 +15,7 @@ import type { AppContext } from '../context.ts';
 import { badRequest, conflict, notFound, tooLarge } from '../lib/errors.ts';
 import { DEFAULT_MIME, isInlineSafe, mimeForPath } from '../lib/mime.ts';
 import { body, optionalString, queryString, requireUser, requiredString } from '../lib/request.ts';
+import { insertBlobRows, recordBlob } from '../services/blobs.ts';
 import { blobBelongsToRepo, manifestBytes } from '../services/proposals.ts';
 import { getRepoRow, requireAccess } from '../services/repos.ts';
 import {
@@ -124,22 +125,13 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     const now = Date.now();
     const mimeType = mimeForPath(filePath);
 
-    const result = db.transaction(() => {
-      db.prepare(
-        `INSERT INTO blobs (hash, size, mime_type, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(hash) DO UPDATE SET created_at = excluded.created_at`,
-      ).run(stored.hash, stored.size, mimeType, now);
-
-      // 스트림을 받는 동안 다른 커밋이 끼어들 수 있으므로 head 는 트랜잭션 안에서 다시 읽는다.
-      // (권한 검사 때 읽은 값을 쓰면 그 사이 커밋된 파일이 새 스냅샷에서 빠진다)
-      const current = getRepoRow(db, repoId);
-      if (!current) throw notFound('저장소를 찾을 수 없습니다.');
-      const head = current.head_snapshot_id;
+    const commit = () => {
+      // 스트림을 받는 동안 다른 커밋이 끼어들거나 권한이 바뀔 수 있으므로 head 와 권한은 트랜잭션 안에서 다시 읽는다.
+      // (받기 전에 읽은 값을 쓰면 그 사이 커밋된 파일이 새 스냅샷에서 빠진다)
+      const head = requireAccess(db, repoId, user.id, 'editor').repo.head_snapshot_id;
 
       // 이 저장소로 올라온 blob 으로 기록해 두면 나중에 제안에도 담을 수 있다.
-      db.prepare(
-        `INSERT OR IGNORE INTO repo_blobs (repo_id, hash, uploaded_by, created_at) VALUES (?, ?, ?, ?)`,
-      ).run(repoId, stored.hash, user.id, now);
+      insertBlobRows(db, stored, { repoId, userId: user.id, mimeType, now });
 
       const manifest = readManifest(db, head);
       const existing = manifest.get(filePath);
@@ -173,7 +165,13 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
         now,
       });
       return { snapshotId, unchanged: false };
-    })();
+    };
+    let result: ReturnType<typeof commit>;
+    try {
+      result = recordBlob(ctx, stored, commit);
+    } finally {
+      await blobs.discard(stored);
+    }
 
     return reply.code(201).send({
       file: {
@@ -296,7 +294,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
         now,
       });
       return { snapshotId, unchanged: false, ...counts };
-    })();
+    }).immediate();
 
     return reply.code(result.unchanged ? 200 : 201).send(result);
   });
@@ -335,7 +333,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
         manifest,
       });
       return { removed, snapshotId };
-    })();
+    }).immediate();
 
     return result;
   });
@@ -405,7 +403,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
         now,
       });
       return { moved: moves.length, snapshotId };
-    })();
+    }).immediate();
 
     return result;
   });
@@ -477,39 +475,22 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     const mimeType = fileName ? mimeForPath(fileName) : DEFAULT_MIME;
     const now = Date.now();
 
-    // 한도 초과로 거절할 때 이 요청이 처음 저장한 blob 파일이면 지워야 디스크가 차지 않는다.
-    // (GC 가 없으므로 여기서 지우지 않으면 영영 남는다)
-    const isNewBlob =
-      db
-        .prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM blobs WHERE hash = ?`)
-        .get(stored.hash) === undefined;
-
     try {
-      db.transaction(() => {
+      recordBlob(ctx, stored, () => {
+        // 스트림을 받는 동안 저장소에서 빠졌을 수 있다.
+        requireAccess(db, repoId, user.id, 'viewer');
         const already = db
           .prepare<[string, string], { ok: number }>(
             `SELECT 1 AS ok FROM repo_blobs WHERE repo_id = ? AND hash = ?`,
           )
           .get(repoId, stored.hash);
-        if (!already) {
-          // 어디에도 반영되지 않는 업로드로 디스크를 채우지 못하게 사용자별 하루 총량을 제한한다.
-          // 같은 내용을 같은 저장소에 다시 올리는 것은 새로 저장되지 않으므로 세지 않는다.
-          if (stagedBytes(now - DAY_MS) + stored.size > config.maxStagingBytesPerDay) {
-            throw quotaError();
-          }
-        }
-
-        db.prepare(
-          `INSERT INTO blobs (hash, size, mime_type, created_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT(hash) DO UPDATE SET created_at = excluded.created_at`,
-        ).run(stored.hash, stored.size, mimeType, now);
-        db.prepare(
-          `INSERT OR IGNORE INTO repo_blobs (repo_id, hash, uploaded_by, created_at) VALUES (?, ?, ?, ?)`,
-        ).run(repoId, stored.hash, user.id, now);
-      })();
-    } catch (err) {
-      if (isNewBlob) await blobs.remove(stored.hash);
-      throw err;
+        // 어디에도 반영되지 않는 업로드로 디스크를 채우지 못하게 사용자별 하루 총량을 제한한다.
+        // 같은 내용을 같은 저장소에 다시 올리는 것은 새로 저장되지 않으므로 세지 않는다.
+        if (!already && stagedBytes(now - DAY_MS) + stored.size > config.maxStagingBytesPerDay) throw quotaError();
+        insertBlobRows(db, stored, { repoId, userId: user.id, mimeType, now });
+      });
+    } finally {
+      await blobs.discard(stored);
     }
 
     return reply.code(201).send({

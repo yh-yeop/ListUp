@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { collectGarbage } from '../src/services/gc.ts';
+import { collectGarbage, dropUnreferenced, unlinkUnrecorded } from '../src/services/gc.ts';
 import {
   auth,
   createHarness,
@@ -71,33 +71,44 @@ describe('참조되지 않는 blob 정리', () => {
     assert.ok(await h.ctx.blobs.has(first));
   });
 
-  it('지우는 동안 같은 내용이 다시 올라오면 그 파일은 남긴다', async (t) => {
+  it('기록을 지우고 파일을 지우기 전에 같은 내용이 다시 올라오면 그 파일은 남긴다', async () => {
     h = await createHarness();
     const user = await signup(h.app, '사용자');
     const repoId = await createRepo(h.app, user, '저장소');
-    const texts = new Map<string, string>();
-    for (const text of ['하나', '둘']) texts.set(await uploadBlob(h.app, user, repoId, 's.txt', text), text);
+    const again = await uploadBlob(h.app, user, repoId, 's.txt', '하나');
+    const gone = await uploadBlob(h.app, user, repoId, 's.txt', '둘');
     ageBlobs(h, 25 * HOUR);
 
-    const remove = h.ctx.blobs.remove.bind(h.ctx.blobs);
-    let again = '';
-    t.mock.method(h.ctx.blobs, 'remove', async (hash: string) => {
-      if (!again) {
-        // 첫 파일을 지우는 사이 나머지 하나가 저장소에 다시 올라온다.
-        again = [...texts.keys()].find((other) => other !== hash)!;
-        assert.equal((await uploadFile(h.app, user, repoId, '다시.txt', texts.get(again)!)).statusCode, 201);
-      }
-      await remove(hash);
-    });
-    await collectGarbage(h.ctx, 24 * HOUR);
+    const rows = [again, gone].map((hash) => ({ hash, size: 1 }));
+    const dropped = dropUnreferenced(h.ctx, rows, Date.now() - 24 * HOUR);
+    assert.equal(dropped.length, 2);
+    assert.equal((await uploadFile(h.app, user, repoId, '다시.txt', '하나')).statusCode, 201);
+    assert.deepEqual(unlinkUnrecorded(h.ctx, dropped), { removed: [{ hash: gone, size: 1 }], failed: 0 });
 
-    assert.ok(await h.ctx.blobs.has(again));
+    assert.equal(await h.ctx.blobs.has(gone), false);
     const read = await h.app.inject({
       method: 'GET',
       url: `/api/repos/${repoId}/raw?path=${encodeURIComponent('다시.txt')}`,
       headers: auth(user),
     });
-    assert.equal(read.body, texts.get(again));
+    assert.equal(read.body, '하나');
+  });
+
+  it('고른 뒤에 저장소에 담긴 blob 은 기록을 지우지 않는다', async () => {
+    h = await createHarness();
+    const user = await signup(h.app, '사용자');
+    const repoId = await createRepo(h.app, user, '저장소');
+    const hash = await uploadBlob(h.app, user, repoId, 's.txt', '하나');
+    ageBlobs(h, 25 * HOUR);
+    const committed = await h.app.inject({
+      method: 'POST',
+      url: `/api/repos/${repoId}/files/commit`,
+      headers: auth(user),
+      payload: { changes: [{ path: 's.txt', blobHash: hash }] },
+    });
+    assert.equal(committed.statusCode, 201);
+    assert.deepEqual(dropUnreferenced(h.ctx, [{ hash, size: 1 }], Date.now() - 24 * HOUR), []);
+    assert.ok(await h.ctx.blobs.has(hash));
   });
 
   it('제안에 담긴 blob 은 지우지 않는다', async () => {
