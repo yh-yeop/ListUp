@@ -151,13 +151,6 @@ function belongsStatements(db: Db): BelongsStatements {
   return cached;
 }
 
-/** manifest 의 파일 크기 합. */
-export function manifestBytes(manifest: Map<string, EntryRow>): number {
-  let total = 0;
-  for (const entry of manifest.values()) total += entry.size;
-  return total;
-}
-
 /**
  * 추가(add) 항목이 manifest 의 기존 파일/폴더와 이름 공간이 겹치는지 — 겹치는 제안 경로들.
  * 수정·삭제는 이미 파일인 경로를 다루므로 볼 필요가 없다.
@@ -204,7 +197,7 @@ export function findConflicts(
 /** 제안 내용을 head manifest 에 적용한 결과를 만든다. */
 export function applyChanges(
   head: Map<string, EntryRow>,
-  changes: ChangeRow[],
+  changes: Omit<ChangeRow, 'proposal_id'>[],
   now: number,
 ): Map<string, EntryRow> {
   const merged = new Map(head);

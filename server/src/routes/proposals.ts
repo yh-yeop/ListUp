@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify';
 import type { ChangeOp, MyProposal, ProposalDetail, ProposalStatus } from '@listup/shared';
 import {
   MAX_DESCRIPTION_LENGTH,
-  MAX_FILES_PER_REPO,
   MAX_PROPOSAL_CHANGES,
   MAX_PROPOSAL_TITLE_LENGTH,
   baseName,
@@ -14,6 +13,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors.ts';
 import { mimeForPath } from '../lib/mime.ts';
 import { newId } from '../lib/ids.ts';
 import { body, optionalString, queryInt, queryString, requireUser, requiredString } from '../lib/request.ts';
+import { assertRepoLimits, repoSize } from '../services/limits.ts';
 import { getRepoRow, requireAccess } from '../services/repos.ts';
 import { readManifest, writeSnapshot } from '../services/snapshots.ts';
 import {
@@ -22,7 +22,6 @@ import {
   findConflicts,
   findPathConflicts,
   getProposalRow,
-  manifestBytes,
   readChanges,
   readComments,
   toChange,
@@ -30,7 +29,7 @@ import {
   type ChangeRow,
   type ProposalRow,
 } from '../services/proposals.ts';
-import { assertRepoBytes, sendBlob } from './files.ts';
+import { sendBlob } from './files.ts';
 
 const MAX_COMMENT_LENGTH = 2000;
 
@@ -142,12 +141,6 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
     }
 
     const changes = [...prepared.values()];
-    const addCount = changes.filter((c) => c.op === 'add').length;
-    const deleteCount = changes.filter((c) => c.op === 'delete').length;
-    // 병합의 결과 수 검사와 같은 기준 — 삭제로 비는 자리를 빼야 생성 409·병합 통과로 어긋나지 않는다.
-    if (base.size + addCount - deleteCount > MAX_FILES_PER_REPO) {
-      throw conflict(`저장소당 파일은 최대 ${MAX_FILES_PER_REPO}개입니다.`);
-    }
     const pathConflicts = findPathConflicts(base, changes);
     if (pathConflicts.length > 0) {
       throw conflict(
@@ -155,12 +148,10 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
         { conflicts: pathConflicts },
       );
     }
-    // base 총량에 추가·수정분을 더하고 교체·삭제되는 원본 크기를 뺀 결과로 한도를 본다.
-    let bytes = manifestBytes(base);
-    for (const change of changes) bytes += change.size - (change.base_size ?? 0);
-    assertRepoBytes(config, bytes);
-
     const now = Date.now();
+    // 반영한 결과로 한도를 본다 — 병합과 같은 계산이라야 생성은 막히고 병합은 통과하는 식으로 어긋나지 않는다.
+    assertRepoLimits(config, repoSize(base), repoSize(applyChanges(base, changes, now)));
+
     const proposalId = newId('prop');
 
     db.transaction(() => {
@@ -356,10 +347,7 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
 
       const now = Date.now();
       const nextManifest = applyChanges(head, changes, now);
-      if (nextManifest.size > MAX_FILES_PER_REPO) {
-        throw conflict(`저장소당 파일은 최대 ${MAX_FILES_PER_REPO}개입니다.`);
-      }
-      assertRepoBytes(config, manifestBytes(nextManifest));
+      assertRepoLimits(config, repoSize(head), repoSize(nextManifest));
 
       const snapshotId = writeSnapshot(db, {
         repoId: row.repo_id,

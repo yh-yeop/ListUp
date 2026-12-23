@@ -10,13 +10,13 @@ import {
   normalizeDirPath,
   normalizePath,
 } from '@listup/shared';
-import type { Config } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { badRequest, conflict, notFound, tooLarge } from '../lib/errors.ts';
 import { DEFAULT_MIME, isInlineSafe, mimeForPath } from '../lib/mime.ts';
 import { body, optionalString, queryString, requireUser, requiredString } from '../lib/request.ts';
 import { insertBlobRows, recordBlob } from '../services/blobs.ts';
-import { blobBelongsToRepo, manifestBytes } from '../services/proposals.ts';
+import { assertRepoLimits, repoSize } from '../services/limits.ts';
+import { blobBelongsToRepo } from '../services/proposals.ts';
 import { getRepoRow, requireAccess } from '../services/repos.ts';
 import {
   findPathConflict,
@@ -58,14 +58,6 @@ export function assertNoPathConflict(manifest: Map<string, EntryRow>, filePath: 
  * 상한(한글이면 글자당 3바이트) + 해시 두 개·키 이름만큼으로 잡는다(≈ 9MB).
  */
 const COMMIT_BODY_LIMIT = MAX_FILES_PER_REPO * (MAX_PATH_LENGTH * 3 + 256);
-
-/** 저장소 총 용량이 한도를 넘으면 413. 업로드·제안 생성·병합이 같은 메시지를 쓴다. */
-export function assertRepoBytes(config: Config, totalBytes: number): void {
-  if (totalBytes <= config.maxRepoBytes) return;
-  throw tooLarge(
-    `저장소 용량 한도(${Math.floor(config.maxRepoBytes / 1024 / 1024)}MB)를 넘습니다.`,
-  );
-}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -135,19 +127,13 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
 
       const manifest = readManifest(db, head);
       const existing = manifest.get(filePath);
-      if (!existing) {
-        if (manifest.size >= MAX_FILES_PER_REPO) {
-          throw conflict(`저장소당 파일은 최대 ${MAX_FILES_PER_REPO}개입니다.`);
-        }
-        assertNoPathConflict(manifest, filePath);
-      }
+      if (!existing) assertNoPathConflict(manifest, filePath);
       if (existing && existing.blob_hash === stored.hash) {
         // 내용이 같으면 새 스냅샷을 만들지 않는다.
         return { snapshotId: head, unchanged: true };
       }
-      // 교체되는 파일의 크기는 빼고 결과 총량으로 한도를 본다.
-      assertRepoBytes(config, manifestBytes(manifest) - (existing?.size ?? 0) + stored.size);
 
+      const before = repoSize(manifest);
       manifest.set(filePath, {
         path: filePath,
         blob_hash: stored.hash,
@@ -155,6 +141,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
         mime_type: mimeType,
         updated_at: now,
       });
+      assertRepoLimits(config, before, repoSize(manifest));
 
       const snapshotId = writeSnapshot(db, {
         repoId,
@@ -230,6 +217,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     const result = db.transaction(() => {
       const head = getRepoRow(db, repoId)!.head_snapshot_id;
       const manifest = readManifest(db, head);
+      const before = repoSize(manifest);
       const now = Date.now();
       const counts = { added: 0, updated: 0, deleted: 0 };
       const added: string[] = [];
@@ -272,8 +260,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
 
       // 새 파일끼리도, 기존 파일·폴더와도 이름이 겹치면 안 된다 (manifest 에 새 파일이 이미 들어 있다).
       for (const filePath of added) assertNoPathConflict(manifest, filePath);
-      if (manifest.size > MAX_FILES_PER_REPO) throw conflict(`저장소당 파일은 최대 ${MAX_FILES_PER_REPO}개입니다.`);
-      assertRepoBytes(config, manifestBytes(manifest));
+      assertRepoLimits(config, before, repoSize(manifest));
 
       const total = counts.added + counts.updated + counts.deleted;
       if (total === 0) return { snapshotId: head, unchanged: true, ...counts };
