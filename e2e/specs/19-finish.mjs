@@ -88,4 +88,15 @@ export default async function run(t, env) {
   await page.waitForTimeout(300);
   const box = await tab.boundingBox();
   t.must(box.x >= 0 && box.x + box.width <= 390, '좁은 폰에서도 고른 탭이 화면 안에 다 보인다');
+
+  // ── 로그인 전에 받은 저장소 주소 ────────────────────────
+  const guest = await (await env.newContext()).newPage();
+  await guest.goto(`${A}/repo/${repo.id}/history`);
+  const login = guest.getByRole('button', { name: '로그인', exact: true });
+  await login.waitFor({ timeout: 10000 });
+  await guest.getByPlaceholder('아이디').fill(`finish-${env.run}`);
+  await guest.getByPlaceholder('8자 이상').fill('password-1');
+  await login.click();
+  await guest.waitForURL(`**/repo/${repo.id}/history`, { timeout: 10000 });
+  t.ok('로그인 전에 저장소 주소로 들어오면 로그인한 뒤 그 화면이 열린다');
 }

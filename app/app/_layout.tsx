@@ -1,7 +1,7 @@
-import { Stack, router, type Href } from 'expo-router';
+import { Stack, router, usePathname, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { CrashScreen } from '../src/components/CrashScreen';
 import { HeaderHome } from '../src/components/HeaderHome';
@@ -10,13 +10,18 @@ import { ToastHost } from '../src/components/Toast';
 import { TransferHost } from '../src/components/TransferHost';
 import { Loading } from '../src/components/ui';
 import { useDesktopLinks } from '../src/lib/desktop';
+import { clearPendingLink, setPendingLink } from '../src/lib/pure/pending-link';
 import { initTelemetry } from '../src/lib/telemetry';
 import { suggestUpdateOnce } from '../src/lib/updates';
 import { AuthProvider, useAuth } from '../src/state/auth';
+import { serverUrl } from '../src/state/servers';
 import { useTheme } from '../src/theme';
 
 /** 화면을 그리다 난 오류 — expo-router 가 흰 화면 대신 이것을 그린다. */
 export { CrashScreen as ErrorBoundary };
+
+/** 이 창을 연 주소(웹·PC 앱). 보호 라우트가 첫 화면으로 돌려보내면 주소창에서 사라지므로 먼저 적어 둔다. */
+const openedAt = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.pathname + window.location.search : null;
 
 const openRoute = (route: string) => router.push(route as Href);
 
@@ -32,8 +37,24 @@ const openRoute = (route: string) => router.push(route as Href);
  * 내려가 화면의 상태가 사라지기 때문이다.
  */
 function RootNavigator() {
-  const { user, loading, entering, serverGeneration } = useAuth();
+  const { user, loading, entering, serverGeneration, activeServer } = useAuth();
   const { colors } = useTheme();
+  const pathname = usePathname();
+
+  // 로그인하지 않은 채 저장소·제안 주소로 들어왔으면 들고 있다가 로그인한 뒤 연다(app/index.tsx). 여는 때 한 번만 본다 —
+  // 쓰다가 로그아웃한 것은 돌아갈 뜻이 아니다.
+  const openedChecked = useRef(false);
+  useEffect(() => {
+    if (loading || openedChecked.current) return;
+    openedChecked.current = true;
+    if (!user) setPendingLink(openedAt, activeServer ? serverUrl(activeServer) : null);
+  }, [loading, user, activeServer]);
+
+  // 로그인해서 어딘가에 도착했으면 끝난 일이다 — 남겨 두면 다음 로그인 때 엉뚱하게 그리로 간다. 첫 화면은 한 번 더
+  // 그려질 수 있어 거기서 지우지 않는다.
+  useEffect(() => {
+    if (user && /^\/(repos|repo|proposal)(\/|$)/.test(pathname)) clearPendingLink();
+  }, [user, pathname]);
 
   // 설치형 클라이언트는 앱을 열 때 새 버전이 있는지 보고, 있으면 한 번 제안한다.
   useEffect(() => {
