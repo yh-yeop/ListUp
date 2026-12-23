@@ -29,6 +29,7 @@ import { ApiError, api, getServerLimits } from '../src/api/client';
 import { inboxHasNew, inboxSeenKeyFor, readInboxSeen, type InboxSeen } from '../src/lib/inbox-seen';
 import { REPO_SEARCH_MIN, searchRepos } from '../src/lib/search';
 import { useAsync } from '../src/lib/useAsync';
+import { useResumeRefresh } from '../src/lib/useResumeRefresh';
 import { useAuth } from '../src/state/auth';
 import { AccountNoticeCard } from '../src/components/AccountNoticeCard';
 import { useKeyboardShortcuts } from '../src/lib/shortcuts';
@@ -45,13 +46,16 @@ export default function ReposScreen() {
   const [query, setQuery] = useState('');
 
   const state = useAsync(async () => (await api.listRepos()).repos, []);
-  // 내 제안은 곁들이는 안내라, 못 받으면(옛 서버의 404 포함) 조용히 숨긴다.
+  // 내 제안은 곁들이는 안내라, 못 받으면(옛 서버의 404 포함) 조용히 숨긴다. 받은 적이 있으면 보던 것을 그대로 둔다 —
+  // 다시 앞으로 왔을 때 연결이 잠깐 늦다고 줄이 사라지지 않게.
+  const lastMine = useRef<MyProposal[] | null>(null);
   const mine = useAsync(async () => {
     try {
-      return (await api.myProposals()).proposals;
+      lastMine.current = (await api.myProposals()).proposals;
     } catch {
-      return null;
+      // 위 설명대로.
     }
+    return lastMine.current;
   }, []);
   // 내 파일함(개인 저장소)은 맨 위 카드로 따로 보이고 아래 목록에서는 뺀다 — 찾기 · 빈 목록 안내도 나머지만 센다.
   const inbox = (state.data ?? []).find((repo) => repo.personal) ?? null;
@@ -96,6 +100,11 @@ export default function ReposScreen() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []),
   );
+
+  useResumeRefresh(() => {
+    void state.refreshQuietly();
+    void mine.refreshQuietly();
+  });
 
   // 웹·PC 앱 단축키 — 이 화면에서는 새로고침·사용법만.
   useKeyboardShortcuts((action) => {
@@ -361,12 +370,12 @@ function RepoCard({ repo }: { repo: RepoSummary }) {
   const { colors } = useTheme();
 
   return (
-    <Pressable
-      onPress={() => router.push(`/repo/${repo.id}`)}
-      accessibilityRole="button"
-      style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
-    >
-      <Card style={{ gap: spacing.sm }}>
+    <Card padded={false}>
+      <Pressable
+        onPress={() => router.push(`/repo/${repo.id}`)}
+        accessibilityRole="button"
+        style={({ pressed }) => ({ gap: spacing.sm, padding: spacing.lg, opacity: pressed ? 0.85 : 1 })}
+      >
         <Row style={{ justifyContent: 'space-between' }}>
           <Row gap={spacing.sm} style={{ flex: 1 }}>
             <Ionicons name="folder" size={20} color={colors.accent} />
@@ -392,15 +401,35 @@ function RepoCard({ repo }: { repo: RepoSummary }) {
           <Caption>멤버 {repo.memberCount}명</Caption>
           <Caption>{formatRelativeTime(repo.updatedAt)} 업데이트</Caption>
         </Row>
+      </Pressable>
 
-        {repo.openProposalCount > 0 ? (
+      {/* 검토할 제안으로 바로 — 카드를 여는 버튼 밖에 둔다(버튼 안의 버튼은 누를 수 없다). */}
+      {repo.openProposalCount > 0 ? (
+        <Pressable
+          onPress={() => router.push(`/repo/${repo.id}/proposals`)}
+          accessibilityRole="button"
+          accessibilityLabel={`검토 대기 중인 제안 ${repo.openProposalCount}건 보기, ${repo.name}`}
+          style={({ pressed }) => ({
+            minHeight: TOUCH_MIN,
+            flexDirection: 'row',
+            alignItems: 'center',
+            alignSelf: 'flex-start',
+            gap: spacing.xs,
+            paddingHorizontal: spacing.lg,
+            // 카드 아래 여백과 누르는 칸이 겹치게 — 배지만 있던 때와 카드 높이가 거의 같다.
+            marginTop: -spacing.lg,
+            marginBottom: spacing.xs,
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
           <Badge
             label={`검토 대기 중인 제안 ${repo.openProposalCount}건`}
             tone="warning"
             icon="git-pull-request-outline"
           />
-        ) : null}
-      </Card>
-    </Pressable>
+          <Ionicons name="chevron-forward" size={14} color={colors.warning} />
+        </Pressable>
+      ) : null}
+    </Card>
   );
 }

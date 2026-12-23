@@ -16,6 +16,8 @@ export interface AsyncState<T> {
    * 잠가 두려는 화면이 기다린다(제안 상세). 더 새 요청에 밀리면 그 요청보다 먼저 풀릴 수 있다. 안 기다려도 된다.
    */
   refresh(): Promise<void>;
+  /** 사용자가 청하지 않은 새로고침(다시 앞으로 왔을 때) — 돌아가는 표시도, 실패 알림도 없이 받는다. */
+  refreshQuietly(): Promise<void>;
 }
 
 /**
@@ -39,11 +41,11 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
   const depsGen = useRef(0);
   const dataGen = useRef(-1);
 
-  const run = useCallback(async (mode: 'initial' | 'refresh') => {
+  const run = useCallback(async (mode: 'initial' | 'refresh', quiet = false) => {
     const id = ++requestId.current;
     const gen = depsGen.current;
-    if (mode === 'refresh') setRefreshing(true);
-    else setLoading(true);
+    if (mode === 'initial') setLoading(true);
+    else if (!quiet) setRefreshing(true);
 
     try {
       const result = await loaderRef.current();
@@ -64,7 +66,7 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
         status: err instanceof ApiError ? err.status : undefined,
       });
       if (keep) {
-        notifyError('새로 고치지 못했습니다 — 보던 목록을 그대로 둡니다.', message);
+        if (!quiet) notifyError('새로 고치지 못했습니다 — 보던 목록을 그대로 둡니다.', message);
         return;
       }
       setError(message);
@@ -90,5 +92,6 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
     reload: () => void run('initial'),
     // run 은 오류를 안에서 다 처리하므로 기다리지 않는 호출부(`state.refresh()`)에 처리 안 된 거절이 생기지 않는다.
     refresh: () => run('refresh'),
+    refreshQuietly: () => run('refresh', true),
   };
 }

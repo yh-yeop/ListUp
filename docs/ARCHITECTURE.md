@@ -274,6 +274,7 @@ app/
    ├─ lib/useAsync.ts         화면 데이터 불러오기 훅 — 늦게 온 이전 요청 결과는 버림, 당겨서 새로고침(연결 문제로 실패하면 목록을 지키고 토스트)
    ├─ lib/telemetry.ts        실행 기록(동의한 기기만, 로컬 파일만) — 1초 fps·메모리 샘플, 30초 임시 기록, 종료 때 CSV 한 행, 에러 세기. 저장소는 PC 앱 IPC / 안드로이드 문서 폴더 / 브라우저 localStorage
    ├─ lib/useMorePages.ts     '더 보기' 로 이어 받는 목록(이력·버전·제안·활동) — 첫 페이지를 새로 받아도 펼쳐 둔 만큼을 지킴(판정은 pure/more-pages)
+   ├─ lib/useResumeRefresh.ts 앱·탭이 다시 앞으로 오면 보이는 화면의 목록을 조용히 새로 받기(30초에 한 번까지, 판정은 pure/resume-refresh)
    ├─ lib/inbox-seen.ts       내 파일함을 이 기기가 마지막으로 본 시각 · 이 기기가 올린 파일을 기억(AsyncStorage listup.inboxSeen, 서버 · 사용자 · 저장소별) — 판정은 pure/inbox-seen
    ├─ lib/landing.ts          들어가자마자 열 곳(기기 연결·공유 뒤 내 파일함) — 스택을 비우고 첫 화면으로 갈 때 잠깐 들고 간다
    ├─ lib/share-inbox.ts      안드로이드 「공유」로 받은 파일을 캐시에 복사해 올리기 원본으로, 내 파일함 화면이 꺼내 가게 잠깐 둠 (app/share.tsx · plugins/with-share-target.js)
@@ -308,6 +309,7 @@ app/
    │  ├─ refresh-failure.ts   새로고침이 실패했을 때 받아 둔 목록을 지킬지(연결 문제·5xx 는 지킴, 403·404 는 오류로) ← useAsync
    │  ├─ troubleshoot.ts      닿지 않은 이유·주소 모양(이 기기·공유기 안·빠른 터널·https 의 http)별 확인 목록 ← troubleshoot
    │  ├─ palette.ts           라이트/다크 색 — 시험이 글자 4.5:1 · 입력칸 테두리 3:1 을 잼 ← theme
+   │  ├─ resume-refresh.ts    다시 앞으로 왔을 때 새로 받을지(30초) ← useResumeRefresh
    │  ├─ list-window.ts       긴 목록을 200줄씩 — 폴더 먼저, 찾아온 파일이 든 묶음까지는 바로 펼침 ← repo/[repoId]/index·new-proposal·compare
    │  ├─ pending-link.ts      로그인 전에 들어온 저장소·제안 주소를 서버와 함께 들고 가 로그인 뒤 한 번 열기 — 앱 안의 그 두 경로만 받음 ← _layout·index
    │  ├─ more-pages.ts        첫 페이지를 새로 받은 뒤 이어 받은 페이지를 그대로 둘지·같은 수만큼 다시 받을지·버릴지 ← useMorePages

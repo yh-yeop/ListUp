@@ -26,6 +26,7 @@ import { RepoNav } from '../../../src/components/RepoNav';
 import { api } from '../../../src/api/client';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useMorePages, type Page } from '../../../src/lib/useMorePages';
+import { useResumeRefresh } from '../../../src/lib/useResumeRefresh';
 import { spacing, useTheme } from '../../../src/theme';
 
 type Filter = 'open' | 'all';
@@ -55,6 +56,9 @@ export default function ProposalsScreen() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [repoId, filter]),
   );
+
+  // 검토할 제안이 새로 왔는지 — 켜 둔 채 다른 일을 하다 돌아왔을 때도.
+  useResumeRefresh(() => void state.refreshQuietly());
 
   return (
     <Screen
