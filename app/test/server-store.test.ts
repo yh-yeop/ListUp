@@ -3,9 +3,13 @@ import { describe, it } from 'node:test';
 import {
   DEFAULT_SERVER_ID,
   LEGACY_KEYS,
+  applyToStored,
+  dropToken,
   readStore,
   storeFromLegacy,
   type LegacyContext,
+  type ServerEntry,
+  type ServerStore,
 } from '../src/lib/pure/server-store';
 
 const DEFAULT_URL = 'http://192.168.0.10:4000';
@@ -158,5 +162,57 @@ describe('readStore — 새 목록 키가 있을 때', () => {
     assert.ok(store);
     assert.equal(store.servers[0].label, null);
     assert.equal(store.servers[0].token, null);
+  });
+});
+
+describe('applyToStored — 브라우저 탭 여럿', () => {
+  const entry = (id: string, over: Partial<ServerEntry> = {}): ServerEntry => ({
+    id,
+    url: `https://${id}.example`,
+    label: null,
+    token: `${id}-1`,
+    user: null,
+    lastUsedAt: null,
+    signedOut: false,
+    ...over,
+  });
+  const store = (activeId: string | null, ...servers: ServerEntry[]): ServerStore => ({ version: 1, activeId, servers });
+  const tokens = (s: ServerStore) => s.servers.map((e) => [e.id, e.token]);
+
+  it('탭 A 가 비밀번호를 바꿔 받은 새 토큰을, 옛 토큰으로 401 을 받은 탭 B 가 지우지 않는다', () => {
+    const loaded = store('집', entry('집'));
+    // 탭 A: 비밀번호 변경 → 새 토큰을 저장한다.
+    const saved = applyToStored(loaded, loaded, (s) => ({
+      ...s,
+      servers: s.servers.map((e) => ({ ...e, token: '집-2' })),
+    }));
+    // 탭 B 는 아직 옛 사본을 들고 있고, 옛 토큰이 거절당했다.
+    const afterB = applyToStored(saved, loaded, (s) => dropToken(s, '집-1'));
+    assert.deepEqual(tokens(afterB), [['집', '집-2']]);
+  });
+
+  it('거절당한 토큰이 그대로 저장돼 있으면 지운다', () => {
+    const loaded = store('집', entry('집'), entry('회사'));
+    assert.deepEqual(tokens(applyToStored(loaded, loaded, (s) => dropToken(s, '집-1'))), [['집', null], ['회사', '회사-1']]);
+  });
+
+  it('다른 탭이 더한 서버를 지우지 않는다', () => {
+    const mine = store('집', entry('집'));
+    const saved = store('회사', entry('집'), entry('회사'));
+    const next = applyToStored(saved, mine, (s) => ({ ...s, servers: s.servers.map((e) => (e.id === '집' ? { ...e, label: '우리 집' } : e)) }));
+    assert.deepEqual(next.servers.map((e) => [e.id, e.label]), [['집', '우리 집'], ['회사', null]]);
+    assert.equal(next.activeId, '집', '지금 서버는 이 탭의 것');
+  });
+
+  it('이 탭이 쓰는 서버를 다른 탭이 지웠으면 항목만 남기고 토큰은 되살리지 않는다', () => {
+    const mine = store('회사', entry('집'), entry('회사'));
+    const next = applyToStored(store('집', entry('집')), mine, (s) => s);
+    assert.equal(next.activeId, '회사');
+    assert.deepEqual(tokens(next), [['집', '집-1'], ['회사', null]]);
+  });
+
+  it('저장된 것을 읽지 못하면 이 탭의 사본으로 한다', () => {
+    const mine = store(null, entry('집'));
+    assert.deepEqual(applyToStored(null, mine, (s) => s), mine);
   });
 });

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '@listup/shared';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import {
   ApiError,
   IS_CLIENT_BUILD,
@@ -18,8 +18,10 @@ import { clearAccountNotice, setAccountNotice } from '../lib/account-notice';
 import {
   DEFAULT_SERVER_ID,
   activeServer,
+  applyToStored,
   checkServer,
   describeCheck,
+  dropToken,
   findServer,
   ServerCheckError,
   initialStore,
@@ -27,6 +29,7 @@ import {
   loadServers,
   newServerId,
   pickServerAddress,
+  readSavedServers,
   resolveLinkAddress,
   saveServers,
   serverUrl,
@@ -142,21 +145,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 비동기 흐름 안에서 최신 목록을 읽기 위한 사본. 바꾸는 길은 commit 하나뿐이다.
   const storeRef = useRef<ServerStore>(INITIAL_STORE);
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  /** 메모리에는 반영했지만 저장하지 못한 변경이 있다. */
+  const unsavedRef = useRef(false);
 
   /**
    * 목록을 바꾸고 저장한다. 바꾸기는 한 줄로 세워 차례로 한다 — 동시에 두 곳에서 바꾸면
    * 한쪽의 변경이 사라지거나, 늦게 끝난 저장이 새 값을 덮어쓸 수 있기 때문이다.
    * 저장에 실패하면 메모리도 바꾸지 않는다(표시와 실제가 어긋나지 않게). 다만 세션을 끊는
    * 변경은 저장에 실패해도 메모리에서는 반영해야 하므로 evenIfNotSaved 를 쓴다.
+   * change 는 저장된 목록(다른 탭이 고쳤을 수 있다)에 적용된다 — 밖에서 읽은 항목이 아니라 받은 목록을 고쳐야 한다.
    */
   const commit = useCallback(
     (change: (current: ServerStore) => ServerStore, options?: { evenIfNotSaved?: boolean }) => {
       const run = queueRef.current.then(async () => {
-        const next = change(storeRef.current);
+        // 웹은 탭이 여럿일 수 있다 — 저장된 것을 다시 읽어 이 변경만 얹는다. 앞의 저장이 실패했으면 저장된 것이 더 옛것이라
+        // (끊은 세션이 되살아난다) 이 탭의 사본을 쓴다.
+        const saved = Platform.OS === 'web' && !unsavedRef.current ? await readSavedServers() : null;
+        const next = applyToStored(saved, storeRef.current, change);
         try {
           await saveServers(next);
+          unsavedRef.current = false;
         } catch (err) {
           if (!options?.evenIfNotSaved) throw err;
+          unsavedRef.current = true;
         }
         storeRef.current = next;
         setStore(next);
@@ -281,13 +292,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccountNotice({ kind: 'session-ended' });
       setUser(null);
       if (IS_CLIENT_BUILD) setStartAtServerList(true);
-      void commit(
-        (s) => ({
-          ...s,
-          servers: s.servers.map((e) => (e.token === token ? { ...e, token: null, user: null } : e)),
-        }),
-        { evenIfNotSaved: true },
-      ).catch(() => undefined);
+      void commit((s) => dropToken(s, token), { evenIfNotSaved: true }).catch(() => undefined);
     });
     return () => setUnauthorizedHandler(null);
   }, [commit]);

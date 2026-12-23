@@ -293,7 +293,7 @@ app/
    │  ├─ download-report.ts   여러 파일 차례로 받기(취소하면 그만, 실패는 세고 계속)와 결과 문구 — 웹은 「시작했습니다」까지만 ← files·repo/[repoId]/index
    │  ├─ file-size.ts         기기 파일의 크기 정하기 — 모르거나 0 이라고 하면 재고 한 바이트 읽어 봄, 그래도 모르면 올리지 않음 ← files·local-folder·share-inbox
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
-   │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
+   │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy), 탭 여럿일 때 저장된 목록에 변경만 얹기(applyToStored) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search
    │  ├─ file-search.ts       저장소 파일 찾기(이름 일치 먼저, 그 안은 경로순 — ko Collator 하나를 재사용, 접은 경로는 목록마다 한 번) ← search
    │  ├─ telemetry.ts         실행 기록 — 기기 분류·OS 이름·실행 통계(로딩 5초·백그라운드 제외)·CSV 줄·남은 임시 기록 판정(crashed) ← telemetry

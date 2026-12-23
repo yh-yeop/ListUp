@@ -21,7 +21,14 @@ import {
   type ServerStore,
 } from '../lib/pure/server-store';
 
-export { DEFAULT_SERVER_ID, isDefaultServer, type ServerEntry, type ServerStore } from '../lib/pure/server-store';
+export {
+  DEFAULT_SERVER_ID,
+  applyToStored,
+  dropToken,
+  isDefaultServer,
+  type ServerEntry,
+  type ServerStore,
+} from '../lib/pure/server-store';
 
 /**
  * 서버 목록 — 이 기기가 기억하는 서버와, 서버마다 받은 토큰.
@@ -325,6 +332,12 @@ export async function loadServers(): Promise<ServerStore> {
     // 지우지 못해도 목록이 이미 있으므로 다시 옮기지 않는다.
   }
   return migrated;
+}
+
+/** 지금 저장돼 있는 목록. 없거나 읽을 수 없으면 null — 다른 탭의 변경을 보려고 쓰기 직전에 읽는다(applyToStored). */
+export async function readSavedServers(): Promise<ServerStore | null> {
+  const raw = await AsyncStorage.getItem(STORAGE_KEY).catch(() => null);
+  return raw ? readStore(raw, IS_CLIENT_BUILD) : null;
 }
 
 export async function saveServers(store: ServerStore): Promise<void> {

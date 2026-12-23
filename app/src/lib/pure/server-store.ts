@@ -134,6 +134,37 @@ export function readStore(raw: string, isClient: boolean): ServerStore | null {
   return { version: 1, activeId: active, servers: list };
 }
 
+/**
+ * 저장된 목록에 이 탭의 변경 하나를 적용한다 — 웹에서는 탭마다 목록의 사본을 들고 있어, 제 사본을 통째로 쓰면 다른 탭이 그
+ * 사이 저장한 것(새 토큰·더한 서버)이 사라졌다. 쓸 때마다 지금 저장된 것(stored)을 읽어 거기에 변경만 얹는다.
+ *
+ * 지금 서버(activeId)는 이 탭의 것을 지킨다 — 다른 탭에서 서버를 바꿔도 이 탭의 요청이 갈 곳은 그대로다. 이 탭이 쓰는 서버를
+ * 다른 탭이 지웠으면 항목은 되살리되 토큰은 빼고 — 쓰던 화면이 갈 곳을 잃지 않게 하면서, 지운 로그인은 지운 대로 둔다.
+ * 저장된 것을 읽지 못했으면(stored null) 이 탭의 사본으로 한다.
+ */
+export function applyToStored(
+  stored: ServerStore | null,
+  mine: ServerStore,
+  change: (current: ServerStore) => ServerStore,
+): ServerStore {
+  if (!stored) return change(mine);
+  const own = mine.servers.find((entry) => entry.id === mine.activeId);
+  const missing = own !== undefined && !stored.servers.some((entry) => entry.id === own.id);
+  return change({
+    ...stored,
+    activeId: mine.activeId,
+    servers: missing ? [...stored.servers, { ...own, token: null, user: null }] : stored.servers,
+  });
+}
+
+/** 서버가 거절한(401) 그 토큰만 지운다. 그 사이 새로 받은 토큰은 건드리지 않는다. */
+export function dropToken(store: ServerStore, token: string): ServerStore {
+  return {
+    ...store,
+    servers: store.servers.map((entry) => (entry.token === token ? { ...entry, token: null, user: null } : entry)),
+  };
+}
+
 export interface LegacyContext {
   /** 설치형 클라이언트 빌드인지(IS_CLIENT_BUILD). */
   isClient: boolean;
