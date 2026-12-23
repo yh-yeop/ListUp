@@ -47,7 +47,7 @@ Authorization: Bearer <token>
 | GET | `/health` | 로그인 없이. `{ok, time, maxUploadBytes, maxRepoBytes, apiVersion, apiLevel, version, serverName, instanceId, signup}` |
 
 ```json
-{ "ok": true, "time": 1789355589634, "maxUploadBytes": 2147483648, "maxRepoBytes": 10737418240, "apiVersion": 1, "apiLevel": 9, "version": "1.12.0", "serverName": "우리집 음악서버", "instanceId": "3f9c1a7b2e4d5f60", "signup": "open" }
+{ "ok": true, "time": 1789355589634, "maxUploadBytes": 2147483648, "maxRepoBytes": 10737418240, "apiVersion": 1, "apiLevel": 9, "version": "1.13.0", "serverName": "우리집 음악서버", "instanceId": "3f9c1a7b2e4d5f60", "signup": "open" }
 ```
 
 - **`apiVersion`** — API 호환 버전(`shared` 의 `API_VERSION`). 서버와 앱이 서로 알아듣지 못하게
@@ -67,7 +67,7 @@ Authorization: Bearer <token>
   서버에서는 앱이 복구 코드 카드에 "서버 업데이트 필요"를 보이고, `expect` 는 무시된다),
   8 = 1.12.0 (기기 연결 `/auth/device-links`, 내 파일함 `POST /inbox`·저장소의 `personal`·메모 `/inbox/notes`,
   health 의 `instanceId` — 수준 7 이하 서버에서는 앱이 기기 연결·내 파일함·메모를 숨기고 주소 자동 전환을 하지 않는다),
-  9 (health 의 `signup` 과 가입의 `inviteCode`, 이어 붙인 이모지가 든 파일 이름 — 수준 8 이하 서버는 누구나 가입을 받는다).
+  9 = 1.13.0 (health 의 `signup` 과 가입의 `inviteCode`, 이어 붙인 이모지가 든 파일 이름 — 수준 8 이하 서버는 누구나 가입을 받는다).
   **필드가 없는 서버(1.1.0 까지)는 `1`** 입니다.
 - `version` — 서버 버전(`server/package.json`). 사람에게 보여주는 용도이고 호환 판단에는 쓰지 않습니다.
 - `maxUploadBytes` — 파일 하나의 업로드 한도. 앱이 올리기 전에 검사합니다.
