@@ -43,7 +43,7 @@ export default function ActivityScreen() {
   const pages = useMorePages(state.data, async (cursor: Cursor) => {
     const { events, next } = await api.repoEvents(repoId, cursor.before);
     return { items: events, next };
-  });
+  }, { idOf: (event) => event.seq });
 
   return (
     <Screen

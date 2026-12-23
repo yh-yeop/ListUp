@@ -47,7 +47,7 @@ export default function ProposalsScreen() {
   const pages = useMorePages(state.data?.page, async (cursor: Cursor) => {
     const { proposals, next } = await api.listProposals(repoId, status, cursor);
     return { items: proposals, next };
-  });
+  }, { idOf: (proposal) => proposal.id, key: `${repoId}:${filter}`, live: true });
 
   useFocusEffect(
     useCallback(() => {

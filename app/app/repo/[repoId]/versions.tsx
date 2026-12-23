@@ -72,7 +72,7 @@ export default function VersionsScreen() {
   const pages = useMorePages(state.data?.page, async (cursor: Cursor) => {
     const { versions, next } = await api.fileVersions(repoId, path, cursor);
     return { items: versions, next };
-  });
+  }, { idOf: (version) => version.snapshotId });
   const versions = pages.items;
   const isEditor = hasRole(state.data?.repo.role, 'editor');
   // 맨 위 변경이 지금 상태다. 삭제면 지금은 파일이 없다.

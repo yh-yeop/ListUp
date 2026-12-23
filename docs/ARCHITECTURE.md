@@ -273,7 +273,7 @@ app/
    ├─ lib/connection-error.ts 서버에 닿지 못한 오류 문장 — ErrorNotice 가 알아보고 「연결 문제 해결」 버튼을 붙임
    ├─ lib/useAsync.ts         화면 데이터 불러오기 훅 — 늦게 온 이전 요청 결과는 버림, 당겨서 새로고침(연결 문제로 실패하면 목록을 지키고 토스트)
    ├─ lib/telemetry.ts        실행 기록(동의한 기기만, 로컬 파일만) — 1초 fps·메모리 샘플, 30초 임시 기록, 종료 때 CSV 한 행, 에러 세기. 저장소는 PC 앱 IPC / 안드로이드 문서 폴더 / 브라우저 localStorage
-   ├─ lib/useMorePages.ts     '더 보기' 로 이어 받는 목록(이력·버전·제안) — 첫 페이지가 바뀌면 이어 받은 것은 버림
+   ├─ lib/useMorePages.ts     '더 보기' 로 이어 받는 목록(이력·버전·제안·활동) — 첫 페이지를 새로 받아도 펼쳐 둔 만큼을 지킴(판정은 pure/more-pages)
    ├─ lib/inbox-seen.ts       내 파일함을 이 기기가 마지막으로 본 시각 · 이 기기가 올린 파일을 기억(AsyncStorage listup.inboxSeen, 서버 · 사용자 · 저장소별) — 판정은 pure/inbox-seen
    ├─ lib/landing.ts          들어가자마자 열 곳(기기 연결·공유 뒤 내 파일함) — 스택을 비우고 첫 화면으로 갈 때 잠깐 들고 간다
    ├─ lib/share-inbox.ts      안드로이드 「공유」로 받은 파일을 캐시에 복사해 올리기 원본으로, 내 파일함 화면이 꺼내 가게 잠깐 둠 (app/share.tsx · plugins/with-share-target.js)
@@ -307,6 +307,7 @@ app/
    │  ├─ drop-plan.ts         놓인 것 가르기(낱개 파일 / 폴더 하나 / 빈 것 / 섞임), 파일 끌기 판별, 붙여넣은 그림 이름 ← file-drop
    │  ├─ refresh-failure.ts   새로고침이 실패했을 때 받아 둔 목록을 지킬지(연결 문제·5xx 는 지킴, 403·404 는 오류로) ← useAsync
    │  ├─ troubleshoot.ts      닿지 않은 이유·주소 모양(이 기기·공유기 안·빠른 터널·https 의 http)별 확인 목록 ← troubleshoot
+   │  ├─ more-pages.ts        첫 페이지를 새로 받은 뒤 이어 받은 페이지를 그대로 둘지·같은 수만큼 다시 받을지·버릴지 ← useMorePages
    │  ├─ confirm-text.ts      되돌리기 어려운 일을 묻는 말 — 남은 초대·파일·멤버 수를 세어 적음 ← repo/[repoId]/members·index·proposal
    │  ├─ request-retry.ts     조회(GET) 자동 재시도 판정 — 연결 실패·502/503/504·Cloudflare 52x 만(올리기의 재시도 창도 같은 판정), 두 번(400ms·1.2초)까지, 시간 초과·바꾸는 요청은 안 함 ← api/client
    │  ├─ staged-changes.ts    제안에 담은 변경 합치기 — 같은 경로(normalizePath 기준)를 다시 담으면 그 자리에서 교체, 경로가 같은 줄·이미 담긴 경로 찾기 ← repo/[repoId]/new-proposal

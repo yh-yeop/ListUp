@@ -80,6 +80,13 @@ export default async function run(t, env) {
   t.must((await visible('제안 02').count()) === 1, '더 보기 → 나머지 #2·#1');
   await more.waitFor({ state: 'hidden' });
   t.ok('다 받으면 더 보기가 사라진다');
+  // 펼친 아래쪽 제안을 보고 돌아와도 처음 30개로 접히지 않는다.
+  await visible('제안 01').click();
+  await page.getByRole('button', { name: '제안 닫기' }).filter({ visible: true }).waitFor();
+  await page.goBack();
+  await visible('제안 02').waitFor();
+  await page.waitForTimeout(800); // 돌아온 뒤의 새로고침까지 끝나게
+  t.must((await visible('제안 01').count()) === 1, '상세를 보고 돌아와도 펼쳐 둔 페이지가 그대로');
 
   // ── 제안 상세 — 반영 뒤 새 상세가 올 때까지 버튼이 되살아나지 않는다 (REFACTOR U3-8) ──
   const toMerge = made[31];

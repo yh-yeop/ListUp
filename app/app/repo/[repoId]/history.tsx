@@ -56,7 +56,7 @@ export default function HistoryScreen() {
   const pages = useMorePages(state.data?.page, async (cursor: Cursor) => {
     const { snapshots, next } = await api.history(repoId, cursor);
     return { items: snapshots, next };
-  });
+  }, { idOf: (snapshot) => snapshot.id });
   const snapshots = pages.items;
 
   /** 현재 시점은 그냥 파일 화면으로, 과거 시점은 읽기 전용 보기로 연다. */
