@@ -11,13 +11,14 @@ import {
   normalizePath,
 } from '@listup/shared';
 import type { AppContext } from '../context.ts';
-import { badRequest, conflict, notFound, tooLarge } from '../lib/errors.ts';
+import { badRequest, conflict, notFound } from '../lib/errors.ts';
 import { DEFAULT_MIME, isInlineSafe, mimeForPath } from '../lib/mime.ts';
 import { body, optionalString, queryString, requireUser, requiredString } from '../lib/request.ts';
 import { insertBlobRows, recordBlob } from '../services/blobs.ts';
 import { assertRepoLimits, repoSize } from '../services/limits.ts';
 import { blobBelongsToRepo } from '../services/proposals.ts';
 import { getRepoRow, requireAccess } from '../services/repos.ts';
+import { stagedBytes, stagingQuotaError } from '../services/staging.ts';
 import {
   findPathConflict,
   listTree,
@@ -58,8 +59,6 @@ export function assertNoPathConflict(manifest: Map<string, EntryRow>, filePath: 
  * 상한(한글이면 글자당 3바이트) + 해시 두 개·키 이름만큼으로 잡는다(≈ 9MB).
  */
 const COMMIT_BODY_LIMIT = MAX_FILES_PER_REPO * (MAX_PATH_LENGTH * 3 + 256);
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 요청에서 경로 파라미터를 읽고 정규화한다. */
 function requirePathParam(req: FastifyRequest, key = 'path'): string {
@@ -436,25 +435,11 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     const part = await req.file();
     if (!part) throw badRequest('업로드할 파일이 없습니다.');
 
-    const quotaError = () =>
-      tooLarge(
-        `하루 업로드 한도(${Math.floor(config.maxStagingBytesPerDay / 1024 / 1024)}MB)를 넘었습니다.`,
-      );
-    /** 사용자가 최근 24시간 동안 스테이징에 올린 총량. */
-    const stagedBytes = (since: number) =>
-      db
-        .prepare<[string, number], { total: number }>(
-          `SELECT COALESCE(SUM(b.size), 0) AS total
-             FROM repo_blobs rb JOIN blobs b ON b.hash = rb.hash
-            WHERE rb.uploaded_by = ? AND rb.created_at > ?`,
-        )
-        .get(user.id, since)!.total;
-
     // 이미 한도를 다 쓴 사용자는 스트림을 받기 전에 거절해 디스크에 아무것도 쓰지 않는다.
     // (여기를 통과해도 아래 트랜잭션에서 다시 검사하므로, 초과분은 업로드 1건 크기로 제한된다)
-    if (stagedBytes(Date.now() - DAY_MS) >= config.maxStagingBytesPerDay) {
+    if (stagedBytes(db, user.id, Date.now()) >= config.maxStagingBytesPerDay) {
       part.file.resume();
-      throw quotaError();
+      throw stagingQuotaError(config);
     }
 
     const fileName = part.filename ?? '';
@@ -473,7 +458,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
           .get(repoId, stored.hash);
         // 어디에도 반영되지 않는 업로드로 디스크를 채우지 못하게 사용자별 하루 총량을 제한한다.
         // 같은 내용을 같은 저장소에 다시 올리는 것은 새로 저장되지 않으므로 세지 않는다.
-        if (!already && stagedBytes(now - DAY_MS) + stored.size > config.maxStagingBytesPerDay) throw quotaError();
+        if (!already && stagedBytes(db, user.id, now) + stored.size > config.maxStagingBytesPerDay) throw stagingQuotaError(config);
         insertBlobRows(db, stored, { repoId, userId: user.id, mimeType, now });
       });
     } finally {

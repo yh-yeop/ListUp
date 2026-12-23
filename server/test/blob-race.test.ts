@@ -210,12 +210,11 @@ describe('complete 가 뜻밖에 실패하면 세션이 남아 다시 부를 수
     const viewer = await signup(h.app, '열람자');
     const repoId = await createRepo(h.app, owner, '저장소');
     await join(h.app, viewer, (await createInvite(h.app, owner, repoId, { role: 'viewer' })).code);
-    // 둘 다 시작할 때는 한도 안이지만 합치면 넘는다.
-    const first = await sendSession(viewer, repoId, '1.bin', Buffer.alloc(6, 1));
+    assert.equal((await complete(viewer, await sendSession(viewer, repoId, '1.bin', Buffer.alloc(6, 1)))).statusCode, 201);
+    // 다 보낸 뒤에 한도가 낮아진 경우.
     h.ctx.config.maxStagingBytesPerDay = 100;
     const second = await sendSession(viewer, repoId, '2.bin', Buffer.alloc(6, 2));
     h.ctx.config.maxStagingBytesPerDay = 10;
-    assert.equal((await complete(viewer, first)).statusCode, 201);
     assert.equal((await complete(viewer, second)).statusCode, 413);
     assert.equal((await complete(viewer, second)).statusCode, 404);
     assert.equal(await h.ctx.blobs.has(sha256(Buffer.alloc(6, 2))), false);
