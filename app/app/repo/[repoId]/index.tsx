@@ -40,7 +40,7 @@ import { previewKind } from '../../../src/lib/pure/preview';
 import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
 import { useFileDrop, type DropPlan, type DroppedItem, type FileDropVia } from '../../../src/lib/file-drop';
-import { downloadFromRepo, pauseBetweenDownloads, pickFiles, pickFolder, type PickedFolder } from '../../../src/lib/files';
+import { downloadFromRepo, pauseBetweenDownloads, pickFiles, pickFolder, type PickedFiles, type PickedFolder } from '../../../src/lib/files';
 import { listRepoFolder } from '../../../src/lib/folder-compare';
 import {
   folderHasNew,
@@ -624,18 +624,19 @@ export default function RepoFilesScreen() {
 
   async function upload() {
     if (uploading || preparing || !treeFresh) return;
-    let sources: UploadSource[];
+    let picked: PickedFiles;
     try {
-      sources = await pickFiles(true);
+      picked = await pickFiles(true);
     } catch {
       notifyError('파일을 선택하지 못했습니다.');
       return;
     }
-    await startFileUpload(sources);
+    await startFileUpload(picked.sources, picked.unreadable);
   }
 
   /** 고르거나 놓은 낱개 파일을 지금 폴더에 — 「파일 올리기」와 끌어다 놓기 · 붙여넣기가 같이 쓴다. */
-  async function startFileUpload(sources: UploadSource[]) {
+  async function startFileUpload(sources: UploadSource[], unreadable: string[] = []) {
+    if (unreadable.length > 0) notifyError(describeSkippedNames({ invalid: [], duplicates: [], unreadable }).join('\n'));
     if (sources.length === 0) return;
     setPreparing(true);
     try {
@@ -697,8 +698,13 @@ export default function RepoFilesScreen() {
 
   /** 고르거나 놓은 폴더 하나를 구조 그대로 지금 폴더 아래에 — 「폴더 올리기」와 끌어다 놓기가 같이 쓴다. */
   async function startFolderUpload(picked: PickedFolder) {
-    const { sources, truncated } = picked;
-    if (sources.length === 0) return;
+    const { sources, truncated, unreadable } = picked;
+    if (sources.length === 0) {
+      if (unreadable?.length) {
+        notifyError('올릴 수 있는 파일이 없습니다.', describeSkippedNames({ invalid: [], duplicates: [], unreadable }).join('\n'));
+      }
+      return;
+    }
     setPreparing(true);
     try {
       const [limits, whole] = await Promise.all([getServerLimits(), listWholeRepo()]);
@@ -713,7 +719,7 @@ export default function RepoFilesScreen() {
         }),
         limits.apiLevel,
       );
-      const skippedLines = describeSkippedNames(skipped);
+      const skippedLines = describeSkippedNames({ ...skipped, unreadable });
       if (items.length === 0) {
         notifyError('올릴 수 있는 파일이 없습니다.', skippedLines.join('\n'));
         return;

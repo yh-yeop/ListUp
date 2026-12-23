@@ -186,5 +186,6 @@ describe('이름 때문에 빠지는 파일', () => {
       '쓸 수 없는 이름이라 4개는 뺍니다: a, b, c 외 1개',
       '같은 이름이 또 있어 1개는 뺍니다: e',
     ]);
+    assert.match(describeSkippedNames({ invalid: [], duplicates: [], unreadable: ['f'] }).join(), /^읽지 못해 1개는 뺍니다.*: f$/);
   });
 });

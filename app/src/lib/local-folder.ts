@@ -3,6 +3,7 @@ import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import type { UploadSource } from '../api/client';
 import { desktopBridge } from './desktop';
+import { measureFile } from './files';
 import { saveFolderLabel, saveIntoFolder } from './save-folder';
 
 /**
@@ -20,6 +21,8 @@ export interface LocalEntry {
   name: string;
   size: number;
   source: UploadSource;
+  /** 크기를 알 수 없는 파일(size 는 0) — 이름은 견주지만 올리지 않는다. */
+  unreadable?: boolean;
 }
 
 export interface LocalFolder {
@@ -118,11 +121,13 @@ function scanAndroid(root: Directory): LocalFolder {
         walk(item, relativePath);
       } else if (!JUNK.has(item.name.toLowerCase())) {
         const info = item.info();
-        const size = info.size ?? 0;
+        const measured = measureFile(item.uri, info.size);
+        const size = measured ?? 0;
         entries.push({
           relativePath,
           name: item.name,
           size,
+          ...(measured === null ? { unreadable: true } : {}),
           source: {
             kind: 'native',
             uri: item.uri,

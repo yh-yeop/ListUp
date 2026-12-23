@@ -60,7 +60,9 @@ export function compareFolder(repoFiles: RepoFile[], localEntries: LocalEntry[],
       continue;
     }
     const localSizes = new Set(local.map((entry) => entry.size));
-    both.push({ key, repo, local, sizeDiffers: !repo.some((file) => localSizes.has(file.size)) });
+    // 크기를 모르는 파일은 다르다고 하지 않는다.
+    const sizeDiffers = !local.some((entry) => entry.unreadable) && !repo.some((file) => localSizes.has(file.size));
+    both.push({ key, repo, local, sizeDiffers });
     if (repo.length > 1 || local.length > 1) groupedNames += 1;
   }
   const localOnly = localEntries.filter((entry) => !repoByKey.has(keyOfLocal(entry)));

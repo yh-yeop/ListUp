@@ -26,7 +26,7 @@ import { pickFiles } from '../../../src/lib/files';
 import { describeTooManyChanges } from '../../../src/lib/pure/proposal-parts';
 import { duplicateKeys, isPathStaged, mergeStaged, type StagedChange } from '../../../src/lib/pure/staged-changes';
 import { OFFLINE_HINT } from '../../../src/lib/pure/transfer-report';
-import { canonicalPath, usablePath } from '../../../src/lib/pure/upload-check';
+import { canonicalPath, describeSkippedNames, usablePath } from '../../../src/lib/pure/upload-check';
 import { isAbandoned, uploadMany } from '../../../src/lib/transfer';
 import { TransferBusy, runTransfer, useTransferRunning, type TransferHandle } from '../../../src/lib/transfer-store';
 import { useAsync } from '../../../src/lib/useAsync';
@@ -104,7 +104,11 @@ export default function NewProposalScreen() {
     if (uploading || preparing) return;
     let sources;
     try {
-      sources = await pickFiles(true);
+      const picked = await pickFiles(true);
+      sources = picked.sources;
+      if (picked.unreadable.length > 0) {
+        notifyError(describeSkippedNames({ invalid: [], duplicates: [], unreadable: picked.unreadable }).join('\n'));
+      }
     } catch {
       notifyError('파일을 선택하지 못했습니다.');
       return;

@@ -95,8 +95,11 @@ export function splitByName<T extends { path: string }>(
   return { usable, invalid, duplicates };
 }
 
-/** 이름 때문에 뺀 파일을 알리는 줄 — 확인창 본문과 토스트가 같이 쓴다. 뺀 것이 없으면 빈 배열. */
-export function describeSkippedNames({ invalid, duplicates }: SkippedNames): string[] {
+/**
+ * 이름 때문에(또는 크기를 알 수 없어 — unreadable) 뺀 파일을 알리는 줄 — 확인창 본문과 토스트가 같이 쓴다. 뺀 것이 없으면
+ * 빈 배열.
+ */
+export function describeSkippedNames({ invalid, duplicates, unreadable = [] }: SkippedNames & { unreadable?: string[] }): string[] {
   const list = (paths: string[]) => {
     const rest = paths.length - MAX_FAILURES_SHOWN;
     return paths.slice(0, MAX_FAILURES_SHOWN).join(', ') + (rest > 0 ? ` 외 ${rest}개` : '');
@@ -104,6 +107,9 @@ export function describeSkippedNames({ invalid, duplicates }: SkippedNames): str
   return [
     ...(invalid.length > 0 ? [`쓸 수 없는 이름이라 ${invalid.length}개는 뺍니다: ${list(invalid)}`] : []),
     ...(duplicates.length > 0 ? [`같은 이름이 또 있어 ${duplicates.length}개는 뺍니다: ${list(duplicates)}`] : []),
+    ...(unreadable.length > 0
+      ? [`읽지 못해 ${unreadable.length}개는 뺍니다(기기에 내려받지 않은 클라우드 파일일 수 있습니다): ${list(unreadable)}`]
+      : []),
   ];
 }
 

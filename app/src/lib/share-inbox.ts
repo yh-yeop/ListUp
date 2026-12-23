@@ -1,6 +1,6 @@
 import * as LegacyFileSystem from 'expo-file-system/legacy';
-import { File } from 'expo-file-system';
 import type { UploadSource } from '../api/client';
+import { measureFile } from './files';
 import type { SharedFile } from './pure/share-intent';
 
 /**
@@ -47,11 +47,13 @@ export async function copySharedFiles(
       await LegacyFileSystem.makeDirectoryAsync(target, { intermediates: true });
       const to = `${target}${encodeURIComponent(file.name)}`;
       await LegacyFileSystem.copyAsync({ from: file.uri, to });
+      const size = measureFile(to);
+      if (size === null) throw new Error('크기를 알 수 없다');
       sources.push({
         kind: 'native',
         uri: to,
         name: file.name,
-        size: new File(to).size ?? file.size,
+        size,
         mimeType: file.mimeType,
       });
     } catch {

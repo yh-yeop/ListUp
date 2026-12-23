@@ -199,15 +199,19 @@ export default function CompareScreen() {
 
   async function upload(entries: LocalEntry[]) {
     const { maxUploadBytes: maxBytes, maxRepoBytes, apiLevel } = await getServerLimits();
-    const fitting = entries.filter((entry) => entry.size <= maxBytes);
+    const readable = entries.filter((entry) => !entry.unreadable);
+    const fitting = readable.filter((entry) => entry.size <= maxBytes);
     const { usable: valid, ...skipped } = splitByName(
       fitting.map((entry) => ({ entry, path: basePath ? `${basePath}/${entry.relativePath}` : entry.relativePath })),
       apiLevel,
     );
-    const tooLarge = entries.length - fitting.length;
+    const tooLarge = readable.length - fitting.length;
     const skippedLines = [
       ...(tooLarge > 0 ? [`${tooLarge}개는 크기 한도(${formatBytes(maxBytes)})를 넘어 뺍니다.`] : []),
-      ...describeSkippedNames(skipped),
+      ...describeSkippedNames({
+        ...skipped,
+        unreadable: entries.filter((entry) => entry.unreadable).map((entry) => entry.relativePath),
+      }),
     ];
     if (valid.length === 0) {
       notifyError('올릴 수 있는 파일이 없습니다.', skippedLines.join('\n'));

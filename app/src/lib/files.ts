@@ -6,48 +6,80 @@ import { MAX_FILES_PER_REPO } from '@listup/shared';
 import { Platform } from 'react-native';
 import { api, authHeaders, resolveApiUrl } from '../api/client';
 import type { UploadSource } from '../api/client';
+import { settleSize } from './pure/file-size';
 import type { DownloadOutcome } from './pure/download-report';
 import { ensureSaveFolder, forgetSaveFolder, saveFolderLabel, saveFolderSupported, saveIntoFolder } from './save-folder';
+
+/** 기기 파일의 크기. 알려 준 값이 없거나 0 이면 열어서 재고, 그래도 모르면 null — 0바이트로 올리지 않는다(pure/file-size). */
+export function measureFile(uri: string, reported?: number | null): number | null {
+  return settleSize(reported, {
+    measure: () => new File(uri).size,
+    peek: () => {
+      const handle = new File(uri).open();
+      try {
+        return handle.readBytes(1).byteLength;
+      } finally {
+        handle.close();
+      }
+    },
+  });
+}
+
+/** 고른 파일들. unreadable 은 크기조차 알 수 없어 올릴 수 없는 파일의 이름(안드로이드의 클라우드 파일 따위). */
+export interface PickedFiles {
+  sources: UploadSource[];
+  unreadable: string[];
+}
 
 /**
  * 파일 선택. 웹에서는 File 객체를, 네이티브에서는 uri 를 돌려준다.
  * 두 경우 모두 그대로 lib/transfer.ts 의 올리기에 넘길 수 있다.
  */
-export async function pickFiles(multiple = true): Promise<UploadSource[]> {
+export async function pickFiles(multiple = true): Promise<PickedFiles> {
   const result = await DocumentPicker.getDocumentAsync({
     multiple,
     copyToCacheDirectory: true,
     // base64 를 만들면 큰 파일에서 메모리를 크게 쓴다. 웹에서는 File 객체로 충분하다.
     base64: false,
   });
-  if (result.canceled) return [];
+  const picked: PickedFiles = { sources: [], unreadable: [] };
+  if (result.canceled) return picked;
 
-  return result.assets.map((asset) => {
+  for (const asset of result.assets) {
     if (Platform.OS === 'web' && asset.file) {
-      return {
-        kind: 'web' as const,
+      picked.sources.push({
+        kind: 'web',
         file: asset.file,
         name: asset.name,
         size: asset.size ?? asset.file.size,
         lastModified: asset.file.lastModified,
-      };
+      });
+      continue;
+    }
+    const size = measureFile(asset.uri, asset.size);
+    if (size === null) {
+      picked.unreadable.push(asset.name);
+      continue;
     }
     // 네이티브 선택기는 캐시로 복사한 시각을 줄 수 있다 — 그러면 늘 "고친 뒤"로 보여 다시 올린다(안전한 쪽).
-    return {
-      kind: 'native' as const,
+    picked.sources.push({
+      kind: 'native',
       uri: asset.uri,
       name: asset.name,
-      size: asset.size ?? 0,
+      size,
       mimeType: asset.mimeType ?? 'application/octet-stream',
       lastModified: asset.lastModified,
-    };
-  });
+    });
+  }
+  return picked;
 }
 
 /** 고른 폴더의 파일들. truncated 면 저장소 파일 수 한도에서 잘라 앞의 것만 담았다. */
 export interface PickedFolder {
   sources: UploadSource[];
   truncated: boolean;
+  /** 크기조차 알 수 없어 뺀 파일의 폴더 안 경로(안드로이드). */
+  unreadable?: string[];
 }
 
 /**
@@ -67,6 +99,7 @@ export async function pickFolder(): Promise<PickedFolder> {
     return { sources: [], truncated: false }; // 취소
   }
   const sources: UploadSource[] = [];
+  const unreadable: string[] = [];
   let truncated = false;
   const walk = (dir: Directory, prefix: string) => {
     for (const entry of dir.list()) {
@@ -79,11 +112,16 @@ export async function pickFolder(): Promise<PickedFolder> {
           return;
         }
         const info = entry.info();
+        const size = measureFile(entry.uri, info.size);
+        if (size === null) {
+          unreadable.push(`${prefix}/${entry.name}`);
+          continue;
+        }
         sources.push({
           kind: 'native',
           uri: entry.uri,
           name: entry.name,
-          size: info.size ?? 0,
+          size,
           mimeType: 'application/octet-stream',
           relativePath: `${prefix}/${entry.name}`,
           lastModified: info.modificationTime,
@@ -92,7 +130,7 @@ export async function pickFolder(): Promise<PickedFolder> {
     }
   };
   walk(root, root.name);
-  return { sources, truncated };
+  return { sources, truncated, unreadable };
 }
 
 function pickFolderOnWeb(): Promise<PickedFolder> {

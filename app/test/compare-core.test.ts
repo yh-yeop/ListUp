@@ -102,3 +102,11 @@ describe('compareFolder — 이름만', () => {
     assert.deepEqual(result.localOnly, []);
   });
 });
+
+describe('compareFolder — 크기를 모르는 파일', () => {
+  it('이름은 견주되 크기가 다르다고 하지 않는다', () => {
+    const unknown = { ...localFile('a.txt', 0), unreadable: true };
+    const { both } = compareFolder([repoFile('a.txt', 5), repoFile('b.txt', 5)], [unknown, localFile('b.txt', 0)], false);
+    assert.deepEqual(both.map((match) => [match.key, match.sizeDiffers]), [['a.txt', false], ['b.txt', true]]);
+  });
+});
