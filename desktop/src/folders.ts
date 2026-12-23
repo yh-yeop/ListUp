@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { net } from 'electron';
 import type { LocalFileEntry } from '@listup/shared';
+import { resolveWithin } from './folder-paths.ts';
 
 /**
  * 내 폴더 — 창이 "내 폴더와 비교"에서 쓴다. 창은 이번 실행에서 대화상자로 고른 폴더(roots) 안만 다룰 수 있다:
@@ -23,13 +24,11 @@ export function allowRoot(root: string): void {
   roots.add(path.resolve(root));
 }
 
-/** 고른 폴더 안의 경로로 푼다. 밖으로 나가거나 고른 적 없는 폴더면 던진다. */
+/** 고른 폴더 안의 경로로 푼다. 밖으로 나가거나 고른 적 없는 폴더거나 쓸 수 없는 이름이면 던진다. */
 function resolveInside(root: string, relativePath: string): string {
   const base = path.resolve(root);
   if (!roots.has(base)) throw new Error('고르지 않은 폴더입니다. 폴더를 다시 골라 주세요.');
-  const target = path.resolve(base, ...relativePath.split('/'));
-  if (target !== base && !target.startsWith(base + path.sep)) throw new Error('폴더 밖의 경로입니다.');
-  return target;
+  return resolveWithin(base, relativePath);
 }
 
 export async function scanFolder(root: string): Promise<{ entries: LocalFileEntry[]; truncated: boolean }> {
@@ -89,6 +88,19 @@ function freeName(target: string): string {
   }
 }
 
+/**
+ * 인터넷에서 받은 파일이라는 표시(Mark of the Web)를 단다 — 브라우저가 받은 파일처럼 Windows 가 실행 파일을 열기 전에
+ * 묻고 Office 가 보호된 보기로 연다. FAT 처럼 표시를 둘 수 없는 디스크면 그냥 넘어간다.
+ */
+export async function markFromInternet(
+  file: string,
+  platform: NodeJS.Platform = process.platform,
+  write: (file: string, text: string) => Promise<void> = fsp.writeFile,
+): Promise<void> {
+  if (platform !== 'win32') return;
+  await write(`${file}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3').catch(() => {});
+}
+
 /** 받아서 임시 이름으로 쓴 뒤 옮긴다 — 끊겨도 반쯤 받은 파일이 진짜 이름으로 남지 않게. */
 export async function saveUrl(root: string, relativePath: string, url: string): Promise<string> {
   const wanted = resolveInside(root, relativePath);
@@ -101,6 +113,7 @@ export async function saveUrl(root: string, relativePath: string, url: string): 
     await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream), fs.createWriteStream(part));
     const target = freeName(wanted);
     await fsp.rename(part, target);
+    await markFromInternet(target);
     return path.relative(path.resolve(root), target).split(path.sep).join('/');
   } catch (err) {
     await fsp.rm(part, { force: true });

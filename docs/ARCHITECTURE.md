@@ -400,6 +400,7 @@ desktop/src/
 ├─ backup.ts        백업 — blob 을 비동기로(크기가 다르면 다시, .part 로 쓴 뒤 이름 바꾸기) DB 사본 앞뒤로 두 번 담고, 빠진 파일을 센다
 ├─ tunnel.ts        공개 주소 — Tailscale Funnel(--bg) / Cloudflare 빠른 터널
 ├─ folders.ts       내 폴더와 비교 — 대화상자로 고른 폴더 안만 훑기·조각 읽기·받아 쓰기
+├─ folder-paths.ts  그 폴더 안의 경로로 풀기 — 밖으로 나가는 것과 Windows 에서 못 쓰는 이름 거절(순수 함수)
 ├─ settings.ts      포트·공개 방식·자동 켜기·데이터 폴더 (앱 데이터 폴더의 settings.json)
 ├─ credentials.ts   로그인 정보 — safeStorage(DPAPI)로 암호화
 ├─ telemetry.ts     실행 기록 파일(userData 의 telemetry*.csv·pending — 이름 셋만 허용, 비동기·파일마다 차례로), 종료 직전 동기 저장, 사양·메모리(모든 프로세스 합), 내보내기
@@ -419,7 +420,8 @@ desktop/src/
   localhost 대신 공개 주소(없으면 공유기 안 주소)로 만듭니다 — localhost 는 받는 사람의 기기를 가리키므로.
 - **내 폴더** — 창은 절대 경로로 파일을 열 수 없어 main 이 훑고 읽고 씁니다(올리기는 `UploadSource` 의 `desktop`
   종류로 조각을 main 에서 읽음). main 은 이번 실행에 대화상자로 고른 폴더 안만 다루고 그 밖의 경로는 거절합니다.
-  받는 파일은 `.listup-part` 로 쓴 뒤 이름을 바꿔, 끊겨도 반쯤 받은 파일이 진짜 이름으로 남지 않습니다.
+  받는 파일은 `.listup-part` 로 쓴 뒤 이름을 바꿔, 끊겨도 반쯤 받은 파일이 진짜 이름으로 남지 않습니다. Windows 에서는
+  인터넷에서 받은 파일이라는 표시(Zone.Identifier)를 달고, Windows 에서 쓸 수 없는 이름은 쓰지 않고 알립니다.
 - **터널 뒤 IP** — 터널은 같은 PC 에서 붙어 모든 요청이 127.0.0.1 로 보입니다. 서버는 기본으로 루프백 프록시의
   `X-Forwarded-For` 를 믿어(`LISTUP_TRUST_PROXY=loopback`) 로그인 실패 제한이 사람마다 따로 셉니다.
 
