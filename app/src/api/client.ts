@@ -4,6 +4,7 @@ import { MAX_COMMIT_MESSAGE_LENGTH, MAX_FILE_SIZE, MAX_PROPOSAL_TITLE_LENGTH } f
 import { CONNECTION_FAILED, NO_RESPONSE } from '../lib/connection-error';
 import { recordCaughtError } from '../lib/telemetry';
 import { fitMessage } from '../lib/pure/fit-message';
+import { PerServer } from '../lib/pure/per-server';
 import { retryDelayMs, shouldRetryRequest } from '../lib/pure/request-retry';
 import type {
   ApiErrorBody,
@@ -96,7 +97,7 @@ export function setApiTarget(url: string | null, token: string | null): void {
   const nextUrl = url === null ? null : url.replace(/\/+$/, '');
   const serverChanged = nextUrl !== apiBaseUrl;
   // 업로드 한도는 서버마다 다르므로 주소가 바뀌면 다시 받아온다.
-  if (serverChanged) serverLimitsCache = null;
+  if (serverChanged) serverLimitsCache.clear();
   apiBaseUrl = nextUrl;
   authToken = token;
   for (const listener of targetListeners) listener({ serverChanged, token });
@@ -121,8 +122,8 @@ export function onApiTargetChange(listener: (change: ApiTargetChange) => void): 
   };
 }
 
-/** 서버가 알려준 한도. 서버마다 다르므로 주소가 바뀌면 비운다(setApiTarget). */
-let serverLimitsCache: ServerLimits | null = null;
+/** 서버가 알려준 한도. 서버마다 다르므로 물어본 주소와 함께 적고, 주소가 바뀌면 비운다(setApiTarget). */
+const serverLimitsCache = new PerServer<ServerLimits>();
 
 /** 서버 설정의 업로드 한도. */
 export interface ServerLimits {
@@ -139,7 +140,9 @@ export interface ServerLimits {
  * 닿지 못하면 파일 하나는 공용 기본값으로 거르고 저장소 용량은 보지 않는다(null). 최종 판정은 어차피 서버(413)가 한다.
  */
 export async function getServerLimits(): Promise<ServerLimits> {
-  if (serverLimitsCache !== null) return serverLimitsCache;
+  const asked = apiBaseUrl;
+  const cached = serverLimitsCache.get(asked);
+  if (cached !== null) return cached;
   try {
     // 올리기 직전에 묻는다 — 닿지 않으면 기본값으로 가면 되므로 다시 보내며 기다리지 않는다.
     const health = await request<{ maxUploadBytes?: unknown; maxRepoBytes?: unknown; apiLevel?: unknown }>('/api/health', {
@@ -151,7 +154,7 @@ export async function getServerLimits(): Promise<ServerLimits> {
         maxRepoBytes: typeof health.maxRepoBytes === 'number' && health.maxRepoBytes > 0 ? health.maxRepoBytes : null,
         apiLevel: typeof health.apiLevel === 'number' ? health.apiLevel : 1,
       };
-      serverLimitsCache = limits;
+      serverLimitsCache.set(asked, limits);
       return limits;
     }
   } catch {

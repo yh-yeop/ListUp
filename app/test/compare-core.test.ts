@@ -110,3 +110,18 @@ describe('compareFolder — 크기를 모르는 파일', () => {
     assert.deepEqual(both.map((match) => [match.key, match.sizeDiffers]), [['a.txt', false], ['b.txt', true]]);
   });
 });
+
+describe('compareFolder — 올릴 때 달라지는 이름', () => {
+  it('서버가 앞뒤 공백을 뗀 파일을 올린 뒤에도 같은 파일로 본다', () => {
+    for (const byName of [false, true]) {
+      const { both, repoOnly, localOnly } = compareFolder([repoFile('앨범/노래.mp3', 1)], [localFile('앨범 / 노래.mp3', 1)], byName);
+      assert.equal(both.length, 1, `이름만 ${byName}`);
+      assert.deepEqual([repoOnly.length, localOnly.length], [0, 0]);
+    }
+  });
+
+  it('쓸 수 없는 이름은 NFC 로만 맞춰 견준다', () => {
+    const { localOnly } = compareFolder([], [localFile('숨은\u200b글자.txt', 1)], false);
+    assert.equal(localOnly.length, 1);
+  });
+});
