@@ -53,7 +53,10 @@ export default function NewProposalScreen() {
   // 선택기가 돌아온 뒤 한도를 확인하고 올리기 시작하기 전까지 다시 눌리지 않게 한다.
   const [preparing, setPreparing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // 오류는 누른 자리 가까이에 — 담기 실패는 「파일 담기」 카드에, 올리기 실패는 「제안 올리기」 바로 위에. 맨 위 한 곳에만
+  // 띄우면 아래에서 버튼을 누른 사람에게는 아무 일도 일어나지 않은 것으로 보인다.
+  const [addError, setAddError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [browsePath, setBrowsePath] = useState(initialPath ?? '');
   // 같은 파일을 두 번 담아도 key 가 겹치지 않도록 화면 안에서만 쓰는 일련번호.
   const keySeq = useRef(0);
@@ -116,7 +119,7 @@ export default function NewProposalScreen() {
     if (sources.length === 0) return;
     setPreparing(true);
     try {
-      setError(null);
+      setAddError(null);
       // 새로 담는 파일은 지금 탐색 중인 폴더에 넣는다.
       const targetFolder = browsePath;
       // 한도는 서버 설정을 따르므로 서버에 물어본 값으로 거른다.
@@ -134,7 +137,7 @@ export default function NewProposalScreen() {
       const fresh = new Set(items.map((item) => item.path).filter((path) => !already.has(path)));
       const tooMany = describeTooManyChanges(stagedRef.current.length + fresh.size);
       if (tooMany) {
-        setError(tooMany);
+        setAddError(tooMany);
         return;
       }
       if (accepted.length > 0) {
@@ -172,12 +175,12 @@ export default function NewProposalScreen() {
           });
         }
         if (failures.length === 1) {
-          setError(`${failures[0].item.source.name}: ${failures[0].message}`);
+          setAddError(`${failures[0].item.source.name}: ${failures[0].message}`);
         } else if (failures.length > 1) {
           // 여러 개가 실패하면 처음 하나만 보여 주지 않고 개수와 앞쪽 이름·이유를 함께 알린다.
           const shown = failures.slice(0, 3).map((f) => `${f.item.source.name}: ${f.message}`);
           const rest = failures.length - shown.length;
-          setError(`${failures.length}개를 담지 못했습니다 — ${shown.join(', ')}${rest > 0 ? ` 외 ${rest}개` : ''}`);
+          setAddError(`${failures.length}개를 담지 못했습니다 — ${shown.join(', ')}${rest > 0 ? ` 외 ${rest}개` : ''}`);
         }
       }
       // 이미 담은 경로를 다시 담으면(고친 파일을 다시 고른 것) 묻지 않고 새 파일로 바꾸고 알린다 — 예전에는
@@ -233,18 +236,18 @@ export default function NewProposalScreen() {
   }
 
   async function submit() {
-    setError(null);
+    setSubmitError(null);
     if (!title.trim()) {
-      setError('제안 제목을 입력해 주세요.');
+      setSubmitError('제안 제목을 입력해 주세요.');
       return;
     }
     if (staged.length === 0) {
-      setError('바꿀 파일을 하나 이상 담아 주세요.');
+      setSubmitError('바꿀 파일을 하나 이상 담아 주세요.');
       return;
     }
     const tooMany = describeTooManyChanges(staged.length);
     if (tooMany) {
-      setError(tooMany);
+      setSubmitError(tooMany);
       return;
     }
 
@@ -252,11 +255,11 @@ export default function NewProposalScreen() {
     for (const change of staged) {
       const normalized = normalizePath(change.path);
       if (!normalized) {
-        setError(`경로가 올바르지 않습니다: ${change.path || '(빈 값)'}`);
+        setSubmitError(`경로가 올바르지 않습니다: ${change.path || '(빈 값)'}`);
         return;
       }
       if (seen.has(normalized)) {
-        setError(`같은 경로가 두 번 들어 있습니다: ${normalized}`);
+        setSubmitError(`같은 경로가 두 번 들어 있습니다: ${normalized}`);
         return;
       }
       seen.add(normalized);
@@ -269,7 +272,7 @@ export default function NewProposalScreen() {
       const { apiLevel } = await getServerLimits();
       const refused = staged.find((change) => usablePath(change.path, apiLevel) === null);
       if (refused) {
-        setError(`이 서버는 이어 붙인 이모지가 든 이름을 받지 않습니다. 경로를 고쳐 주세요: ${refused.path}`);
+        setSubmitError(`이 서버는 이어 붙인 이모지가 든 이름을 받지 않습니다. 경로를 고쳐 주세요: ${refused.path}`);
         return;
       }
       const { proposal } = await api.createProposal(repoId, {
@@ -283,7 +286,7 @@ export default function NewProposalScreen() {
       submittedRef.current = true;
       router.replace(`/proposal/${proposal.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '제안을 만들지 못했습니다.');
+      setSubmitError(err instanceof ApiError ? err.message : '제안을 만들지 못했습니다.');
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -314,8 +317,6 @@ export default function NewProposalScreen() {
           담은 내용은 바로 반영되지 않습니다. 편집 권한이 있는 멤버가 확인한 뒤 저장소에 반영합니다.
         </Subtitle>
       </View>
-
-      {error ? <ErrorNotice message={error} /> : null}
 
       <Card style={{ gap: spacing.lg }}>
         <Field label="제목">
@@ -352,6 +353,8 @@ export default function NewProposalScreen() {
           현재 폴더: {browsePath === '' ? '최상위 폴더' : browsePath} — 새로 담는 파일은 이
           폴더에 저장됩니다. 아래 목록에서 다른 폴더를 열면 바뀝니다.
         </Caption>
+
+        {addError ? <ErrorNotice message={addError} /> : null}
 
         {staged.length === 0 ? (
           <Caption>
@@ -399,6 +402,19 @@ export default function NewProposalScreen() {
           </View>
         )}
       </Card>
+
+      {/* 저장소 파일 목록은 길 수 있다 — 그 아래에 두면 버튼도, 왜 못 올리는지도 화면 밖이다. */}
+      <View style={{ gap: spacing.sm }}>
+        {submitError ? <ErrorNotice message={submitError} /> : null}
+        {submitBlocker ? <Caption>{submitBlocker}</Caption> : null}
+        <Button
+          label={`제안 올리기 (${staged.length}개 변경)`}
+          onPress={submit}
+          loading={submitting}
+          disabled={staged.length === 0 || !title.trim() || uploading || preparing || duplicated.size > 0}
+          full
+        />
+      </View>
 
       <Card padded={false} style={{ paddingVertical: spacing.md }}>
         <View style={{ paddingHorizontal: spacing.lg, gap: spacing.xs, marginBottom: spacing.sm }}>
@@ -498,15 +514,6 @@ export default function NewProposalScreen() {
           </>
         ) : null}
       </Card>
-
-      {submitBlocker ? <Caption>{submitBlocker}</Caption> : null}
-      <Button
-        label={`제안 올리기 (${staged.length}개 변경)`}
-        onPress={submit}
-        loading={submitting}
-        disabled={staged.length === 0 || !title.trim() || uploading || preparing || duplicated.size > 0}
-        full
-      />
     </Screen>
   );
 }
