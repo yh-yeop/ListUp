@@ -7,6 +7,7 @@ import { FileUnreadable, readPiece, readSlice } from './pure/chunk-reader';
 import { isConnectionLoss } from './pure/request-retry';
 import type { UploadItem } from './pure/transfer-plan';
 import type { TransferPhase } from './pure/transfer-report';
+import { runUploadQueue, type UploadFailureKind } from './pure/upload-queue';
 import { sessionKey } from './pure/upload-sessions';
 
 export { remoteFilesOf, splitUnchanged, type RemoteFiles, type UploadItem } from './pure/transfer-plan';
@@ -28,6 +29,8 @@ export interface UploadProgress {
   /** 다 올린 파일 수 */
   doneFiles: number;
   totalFiles: number;
+  /** 지금 함께 올리는 파일 수(작은 파일만 여럿 — pure/upload-queue). 없으면 하나 */
+  activeFiles?: number;
   /** 지금 올리는 파일 이름 */
   current: string;
   /** 보내는 중·서버에서 마무리하는 중·커밋(제안) 만드는 중 — 카드 제목과 멈추기 버튼이 따른다(pure/transfer-report). */
@@ -364,9 +367,21 @@ export interface UploadOutcome {
   offline: boolean;
 }
 
+/** 올리지 못한 까닭 — 나머지 파일을 어떻게 할지는 pure/upload-queue 가 정한다. */
+function classifyFailure(err: unknown): { kind: UploadFailureKind; message: string } {
+  if (err instanceof TransferCancelled) return { kind: 'cancelled', message: err.message };
+  if (err instanceof TransferOffline) return { kind: 'offline', message: err.message };
+  const denied = err instanceof ApiError && (err.code === 'forbidden' || err.status === 401);
+  return {
+    kind: denied ? 'denied' : 'failed',
+    message: err instanceof ApiError || err instanceof FileUnreadable ? err.message : '올리지 못했습니다.',
+  };
+}
+
 /**
- * 파일 여러 개를 차례로 올린다. 권한이 없거나 연결이 끊겨 그만뒀으면 나머지도 같은 이유로 안 되므로 거기서 멈춘다.
- * signal 로 멈추면 올리던 파일을 끊고, 그때까지 다 올린 파일만 돌려준다.
+ * 파일 여러 개를 올린다 — 작은 파일은 몇 개를 함께, 큰 파일은 하나씩(pure/upload-queue). 권한이 없거나 연결이 끊겨
+ * 그만뒀으면 나머지도 같은 이유로 안 되므로 거기서 멈춘다. signal 로 멈추면 올리던 파일을 끊고, 그때까지 다 올린 파일만
+ * 돌려준다.
  */
 export async function uploadMany(
   repoId: string,
@@ -374,53 +389,16 @@ export async function uploadMany(
   onProgress: (progress: UploadProgress) => void,
   signal?: AbortSignal,
 ): Promise<UploadOutcome> {
-  const totalBytes = items.reduce((sum, item) => sum + item.source.size, 0);
-  const outcome: UploadOutcome = { uploaded: [], failures: [], cancelled: false, offline: false };
-  let doneBytes = 0;
-  for (const [index, item] of items.entries()) {
-    if (signal?.aborted) {
-      outcome.cancelled = true;
-      break;
-    }
-    const report = (sent: number, phase: ChunkPhase) =>
-      onProgress({
-        sentBytes: doneBytes + sent,
-        totalBytes,
-        doneFiles: index,
-        totalFiles: items.length,
-        current: item.source.name,
-        phase,
-      });
-    report(0, 'sending');
-    try {
-      const blob = await uploadInChunks(repoId, item.source, report, signal);
-      outcome.uploaded.push({ item, blob });
-    } catch (err) {
-      if (err instanceof TransferCancelled) {
-        outcome.cancelled = true;
-        break;
-      }
-      if (err instanceof TransferOffline) {
-        outcome.offline = true;
-        outcome.failures.push({ item, message: err.message });
-        for (const rest of items.slice(index + 1)) {
-          outcome.failures.push({ item: rest, message: '연결이 끊겨 보내지 못했습니다' });
-        }
-        break;
-      }
-      outcome.failures.push({
-        item,
-        message: err instanceof ApiError || err instanceof FileUnreadable ? err.message : '올리지 못했습니다.',
-      });
-      if (err instanceof ApiError && (err.code === 'forbidden' || err.status === 401)) {
-        for (const rest of items.slice(index + 1)) outcome.failures.push({ item: rest, message: '권한 없음' });
-        break;
-      }
-    }
-    doneBytes += item.source.size;
-  }
+  const { uploaded, failures, cancelled, offline } = await runUploadQueue({
+    items,
+    describe: (item) => ({ name: item.source.name, size: item.source.size }),
+    upload: (item, onSent) => uploadInChunks(repoId, item.source, onSent, signal),
+    classify: classifyFailure,
+    isCancelled: () => signal?.aborted === true,
+    onProgress,
+  });
   onProgress({ ...committingProgress(items), phase: 'sending' });
-  return outcome;
+  return { uploaded: uploaded.map(({ item, result }) => ({ item, blob: result })), failures, cancelled, offline };
 }
 
 /** 다 올린 뒤 커밋·제안을 만드는 중이라고 알릴 진행 정보 — 이때는 멈추기가 없다. */

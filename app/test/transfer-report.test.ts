@@ -88,6 +88,11 @@ describe('canCancel', () => {
 
   it('중간 파일을 마무리하는 중에는 멈출 수 있다', () => {
     assert.equal(canCancel({ phase: 'finishing', doneFiles: 0, totalFiles: 3 }), true);
+    assert.equal(canCancel({ phase: 'finishing', doneFiles: 0, totalFiles: 4, activeFiles: 3 }), true);
+  });
+
+  it('함께 보내던 마지막 파일들을 마무리하는 중에도 멈추지 못한다', () => {
+    assert.equal(canCancel({ phase: 'finishing', doneFiles: 1, totalFiles: 4, activeFiles: 3 }), false);
   });
 
   it('커밋 중에는 멈추지 못한다', () => {

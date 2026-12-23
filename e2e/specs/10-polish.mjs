@@ -71,7 +71,8 @@ export default async function run(t, env) {
       if (method === 'DELETE') deletes.push(route.request().url());
       await route.continue().catch(() => {});
     });
-    for (const name of ['a.txt', 'b.txt', 'c.txt']) fs.writeFileSync(path.join(work, name), `${name} 내용`);
+    // 작은 파일(2MB 까지)은 셋을 함께 보낸다 — 하나씩 가는 차례를 보려고 그보다 크게.
+    for (const name of ['a.txt', 'b.txt', 'c.txt']) fs.writeFileSync(path.join(work, name), name.repeat(500_000));
     const pick = async () => {
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: '파일 올리기' }).click();

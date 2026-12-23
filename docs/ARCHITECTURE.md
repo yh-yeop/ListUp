@@ -281,6 +281,7 @@ app/
    │  ├─ fit-message.ts       커밋 설명·제안 제목을 서버 한도(200·120자)에 — 가운데를 줄여 파일 이름을 남김, 제안 설명에 온전한 경로 ← api/client·restore
    │  ├─ proposal-parts.ts    제안 하나에 담는 수(200개)를 넘으면 「(1/3)」로 나누기, 도중에 막히면 만든 것·남은 수 ← restore·repo/[repoId]/compare·new-proposal
    │  ├─ chunk-reader.ts      올릴 파일의 조각 읽기 — 그 사이 바뀌거나 옮겨진 파일을 연결 끊김과 가름(FileUnreadable) ← transfer
+   │  ├─ upload-queue.ts      여러 파일의 차례 — 2MB 까지는 셋을 함께, 큰 파일은 혼자. 멈춤·끊김·권한 없음 때 나머지 처리, 줄지 않는 진행률 ← transfer
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search

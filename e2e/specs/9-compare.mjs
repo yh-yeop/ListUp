@@ -61,7 +61,8 @@ export default async function run(t, env) {
     fs.mkdirSync(path.join(local, 'other'), { recursive: true });
     fs.writeFileSync(path.join(local, 'a.txt'), 'AAA');
     fs.writeFileSync(path.join(local, 'sub', 'b.txt'), 'BBBBB');
-    fs.writeFileSync(path.join(local, 'local-only.txt'), 'L');
+    // 2MB 를 넘겨 혼자 가게 한다 — 작은 파일은 함께 보내 「마무리 · 1/2」 단계가 따로 보이지 않는다.
+    fs.writeFileSync(path.join(local, 'local-only.txt'), 'L'.repeat(2_500_000));
     fs.writeFileSync(path.join(local, 'other', 'c.txt'), 'C');
 
     const page = await openAs(env, A, owner);

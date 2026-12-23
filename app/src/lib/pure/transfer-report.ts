@@ -15,11 +15,14 @@ export interface PhasedProgress {
   /** 다 올린 파일 수 */
   doneFiles: number;
   totalFiles: number;
+  /** 지금 함께 보내는 파일 수(pure/upload-queue). 없으면 하나. */
+  activeFiles?: number;
 }
 
 /**
  * 멈추기 버튼을 보일지. 커밋 중이나 마지막 파일을 마무리하는 중에 멈추면 다 보낸 것을 버리게 되거나
- * 서버는 이미 반영했는데 화면만 「멈췄습니다」가 되므로 막는다. 중간 파일의 마무리는 멈춰도 그 뒤 파일만 안 보낸다.
+ * 서버는 이미 반영했는데 화면만 「멈췄습니다」가 되므로 막는다(작은 파일 여럿을 함께 보내면 그 여럿이 모두 마지막일 때).
+ * 중간 파일의 마무리는 멈춰도 그 뒤 파일만 안 보낸다.
  * 파일을 다 보내고 커밋으로 넘어가기 직전(보내는 중인데 남은 파일이 없음)도 멈출 것이 없다.
  */
 export function canCancel(progress: PhasedProgress): boolean {
@@ -27,7 +30,7 @@ export function canCancel(progress: PhasedProgress): boolean {
     case 'sending':
       return progress.totalFiles === 0 || progress.doneFiles < progress.totalFiles;
     case 'finishing':
-      return progress.doneFiles + 1 < progress.totalFiles;
+      return progress.doneFiles + (progress.activeFiles ?? 1) < progress.totalFiles;
     default:
       return false;
   }

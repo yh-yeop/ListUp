@@ -286,7 +286,8 @@ export default async function run(t, env) {
     // 둘째 파일의 조각에 401 을 준다 — 실제 토큰은 서버에서 살아 있어 뒤의 확인(history·클라이언트 모드)은 그대로 된다.
     // 이 화면(ctx)은 로그인이 풀리므로 이 사례는 ctx 를 쓰는 사례들 맨 뒤에 둔다.
     fs.writeFileSync(path.join(work, 'keep-first.txt'), '먼저 올라간 파일');
-    fs.writeFileSync(path.join(work, 'cut-second.txt'), '401 로 끊길 파일');
+    // 2MB 를 넘는 파일은 앞의 파일이 다 끝난 뒤 혼자 간다 — 첫 파일이 다 올라간 뒤에 끊기는 차례를 지킨다.
+    fs.writeFileSync(path.join(work, 'cut-second.txt'), Buffer.alloc(2_500_000, '401 로 끊길 파일 '));
     const beforeDrop = (await history()).length;
     let dropPuts = 0;
     let rejected = 0;
