@@ -59,73 +59,75 @@ export function RepoNav({
         horizontal
         showsHorizontalScrollIndicator={false}
         style={{ flexGrow: 0 }}
-        contentContainerStyle={{ gap: spacing.xs, paddingVertical: 2, alignItems: 'center' }}
+        contentContainerStyle={{ paddingVertical: 2 }}
       >
-        {tabs.map((tab) => {
-        const active = isActive(tab);
-        return (
-          <Pressable
-            key={tab.key}
-            onPress={() => router.replace(tab.href as never)}
-            accessibilityRole="tab"
-            aria-selected={active}
-            // 좁은 폰에서 끝쪽 탭(변경 이력)을 열면 고른 탭이 화면 밖에 반쯤 걸린다 — 보이는 데까지 민다.
-            onLayout={
-              active
-                ? ({ nativeEvent }) => {
-                    // 넘친 만큼만 민다 — 다 보이는 탭까지 밀면 앞쪽 「파일」이 괜히 가려진다.
-                    const x = nativeEvent.layout.x + nativeEvent.layout.width - (windowWidth - spacing.lg * 2);
-                    if (x > 0) requestAnimationFrame(() => scroller.current?.scrollTo({ x, animated: false }));
-                  }
-                : undefined
-            }
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-              paddingHorizontal: spacing.md,
-              paddingVertical: spacing.sm,
-              // 글자 높이만으로는 약 33 이라 폰에서 누르기 어렵다. 가로 ScrollView 안이라 hitSlop 은 안 된다
-              // (안드로이드에서 ScrollView 밖으로 나간 부분은 닿지 않는다).
-              minHeight: TOUCH_MIN,
-              borderRadius: radius.pill,
-              backgroundColor: active ? colors.accentSoft : 'transparent',
-              opacity: pressed ? 0.7 : 1,
-            })}
-          >
-            <Ionicons
-              name={tab.icon}
-              size={15}
-              color={active ? colors.accent : colors.textMuted}
-            />
-            <Text
-              style={{
-                color: active ? colors.accent : colors.textMuted,
-                fontSize: fontSize.sm,
-                fontWeight: active ? '700' : '500',
-              }}
-            >
-              {tab.label}
-            </Text>
-            {tab.badge ? (
-              <View
-                style={{
-                  backgroundColor: colors.warning,
-                  borderRadius: radius.pill,
-                  minWidth: 18,
-                  paddingHorizontal: 5,
-                  paddingVertical: 1,
+        <View role="tablist" aria-label="저장소 화면" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+          {tabs.map((tab) => {
+            const active = isActive(tab);
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => router.replace(tab.href as never)}
+                accessibilityRole="tab"
+                aria-selected={active}
+                // 좁은 폰에서 끝쪽 탭(변경 이력)을 열면 고른 탭이 화면 밖에 반쯤 걸린다 — 보이는 데까지 민다.
+                onLayout={
+                  active
+                    ? ({ nativeEvent }) => {
+                        // 넘친 만큼만 민다 — 다 보이는 탭까지 밀면 앞쪽 「파일」이 괜히 가려진다.
+                        const x = nativeEvent.layout.x + nativeEvent.layout.width - (windowWidth - spacing.lg * 2);
+                        if (x > 0) requestAnimationFrame(() => scroller.current?.scrollTo({ x, animated: false }));
+                      }
+                    : undefined
+                }
+                style={({ pressed }) => ({
+                  flexDirection: 'row',
                   alignItems: 'center',
-                }}
+                  gap: 6,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.sm,
+                  // 글자 높이만으로는 약 33 이라 폰에서 누르기 어렵다. 가로 ScrollView 안이라 hitSlop 은 안 된다
+                  // (안드로이드에서 ScrollView 밖으로 나간 부분은 닿지 않는다).
+                  minHeight: TOUCH_MIN,
+                  borderRadius: radius.pill,
+                  backgroundColor: active ? colors.accentSoft : 'transparent',
+                  opacity: pressed ? 0.7 : 1,
+                })}
               >
-                <Text style={{ color: colors.warningText, fontSize: 11, fontWeight: '700' }}>
-                  {tab.badge}
+                <Ionicons
+                  name={tab.icon}
+                  size={15}
+                  color={active ? colors.accent : colors.textMuted}
+                />
+                <Text
+                  style={{
+                    color: active ? colors.accent : colors.textMuted,
+                    fontSize: fontSize.sm,
+                    fontWeight: active ? '700' : '500',
+                  }}
+                >
+                  {tab.label}
                 </Text>
-              </View>
-            ) : null}
-            </Pressable>
-          );
-        })}
+                {tab.badge ? (
+                  <View
+                    style={{
+                      backgroundColor: colors.warning,
+                      borderRadius: radius.pill,
+                      minWidth: 18,
+                      paddingHorizontal: 5,
+                      paddingVertical: 1,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <Text style={{ color: colors.warningText, fontSize: 11, fontWeight: '700' }}>
+                      {tab.badge}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
       </ScrollView>
     </View>
   );

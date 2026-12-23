@@ -178,6 +178,7 @@ export default function VersionsScreen() {
                     <Row gap={spacing.sm} wrap>
                       <Button
                         label="이 버전 받기"
+                        accessibilityLabel={`이 버전 받기, ${formatDateTime(version.createdAt)}`}
                         icon="download-outline"
                         variant="secondary"
                         compact
@@ -188,6 +189,7 @@ export default function VersionsScreen() {
                       {canRestore ? (
                         <Button
                           label={isEditor ? '이 버전으로 되돌리기' : '되돌리기 제안'}
+                          accessibilityLabel={`${isEditor ? '이 버전으로 되돌리기' : '되돌리기 제안'}, ${formatDateTime(version.createdAt)}`}
                           icon="arrow-undo-outline"
                           variant="secondary"
                           compact

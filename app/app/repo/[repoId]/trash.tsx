@@ -211,6 +211,7 @@ export default function TrashScreen() {
                   {group.entries.length > 1 ? (
                     <Button
                       label={isEditor ? `${group.entries.length}개 모두 되돌리기` : `${group.entries.length}개 되돌리기 제안`}
+                      accessibilityLabel={`${group.entries.length}개 ${isEditor ? '모두 되돌리기' : '되돌리기 제안'}, ${group.message || '삭제'}`}
                       icon="arrow-undo-outline"
                       variant="secondary"
                       compact
@@ -261,6 +262,8 @@ export default function TrashScreen() {
                     <View style={{ padding: spacing.sm }}>
                       <Button
                         label={open ? '접기' : `${hidden}개 더 보기`}
+                        accessibilityLabel={`${open ? '접기' : `${hidden}개 더 보기`}, ${group.message || '삭제'}`}
+                        expanded={open}
                         icon={open ? 'chevron-up' : 'chevron-down'}
                         variant="ghost"
                         compact

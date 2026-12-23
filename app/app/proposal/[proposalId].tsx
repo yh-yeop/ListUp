@@ -419,6 +419,7 @@ function ChangeRow({
         {change.blobHash ? (
           <Button
             label="제안본 받기"
+            accessibilityLabel={`제안본 받기, ${change.path}`}
             icon="download-outline"
             variant="secondary"
             compact
@@ -429,6 +430,7 @@ function ChangeRow({
         {change.baseBlobHash ? (
           <Button
             label={baseIsCurrent ? '현재본 받기' : '제안 당시 원본 받기'}
+            accessibilityLabel={`${baseIsCurrent ? '현재본 받기' : '제안 당시 원본 받기'}, ${change.path}`}
             icon="download-outline"
             variant="ghost"
             compact

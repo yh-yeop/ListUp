@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { formatRelativeTime } from '@listup/shared';
 import {
@@ -17,6 +17,7 @@ import {
   Screen,
   Subtitle,
   Title,
+  describedBy,
 } from '../src/components/ui';
 import { AppVersion } from '../src/components/AppVersion';
 import { HostCard } from '../src/components/HostCard';
@@ -366,6 +367,8 @@ function ServerCard({
   const showAddress = title !== address;
   const status = entry.token && entry.user ? `${entry.user.displayName} 님으로 로그인됨` : '로그인 안 됨';
   const lastUsed = entry.lastUsedAt ? ` · ${formatRelativeTime(entry.lastUsedAt)}` : '';
+  const session = `${status}${hasSavedLogin ? ' · 계정 저장됨' : ''}${lastUsed}`;
+  const id = useId();
 
   return (
     <Card padded={false} style={active ? { borderColor: colors.accent } : undefined}>
@@ -375,6 +378,10 @@ function ServerCard({
           disabled={disabled}
           accessibilityRole="button"
           accessibilityLabel={`${title} 서버로 들어가기`}
+          {...describedBy(
+            [`${id}-current`, `${id}-check`, `${id}-session`],
+            [active ? '현재' : null, check ? CHECK_BADGE[check.status].label : null, session].filter(Boolean).join(' · '),
+          )}
           accessibilityState={{ selected: active, busy: switching, disabled }}
           style={({ pressed }) => ({
             flex: 1,
@@ -387,10 +394,10 @@ function ServerCard({
             <Body style={{ fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
               {title}
             </Body>
-            {active ? <Badge label="현재" tone="accent" /> : null}
+            {active ? <Badge id={`${id}-current`} label="현재" tone="accent" /> : null}
             {isDefaultServer(entry) ? <Badge label="기본" /> : null}
             {check ? (
-              <Badge label={CHECK_BADGE[check.status].label} tone={CHECK_BADGE[check.status].tone} />
+              <Badge id={`${id}-check`} label={CHECK_BADGE[check.status].label} tone={CHECK_BADGE[check.status].tone} />
             ) : null}
             {switching ? <ActivityIndicator size="small" color={colors.accent} /> : null}
           </Row>
@@ -399,11 +406,7 @@ function ServerCard({
               {address}
             </Caption>
           ) : null}
-          <Caption>
-            {status}
-            {hasSavedLogin ? ' · 계정 저장됨' : ''}
-            {lastUsed}
-          </Caption>
+          <Caption id={`${id}-session`}>{session}</Caption>
         </Pressable>
         <View style={{ justifyContent: 'center', paddingRight: spacing.sm, flexDirection: 'row', alignItems: 'center' }}>
           {/* 닿지 않거나 버전이 다르면 무엇을 확인할지 알려 주는 화면으로. */}

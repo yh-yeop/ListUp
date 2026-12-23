@@ -284,46 +284,48 @@ function TunnelCard({ status, act, busy }: { status: HostStatus; act: Act; busy:
   return (
     <Card style={{ gap: spacing.md }}>
       <Body style={{ fontWeight: '600' }}>밖에서 들어오기</Body>
-      {TUNNEL_OPTIONS.map((option) => {
-        const chosen = tunnel.mode === option.mode;
-        const note = toolNote(option.mode, tools);
-        return (
-          <Pressable
-            key={option.mode}
-            onPress={() => void act(`tunnel-${option.mode}`, () => host.update({ tunnel: option.mode }))}
-            disabled={busy !== null}
-            accessibilityRole="radio"
-            aria-checked={chosen}
-            accessibilityLabel={option.title}
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              gap: spacing.md,
-              alignItems: 'flex-start',
-              opacity: busy !== null ? 0.5 : pressed ? 0.6 : 1,
-            })}
-          >
-            <View
-              style={{
-                width: 18,
-                height: 18,
-                marginTop: 2,
-                borderRadius: 9,
-                borderWidth: 2,
-                borderColor: chosen ? colors.accent : colors.border,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
+      <View role="radiogroup" aria-label="밖에서 들어오기" style={{ gap: spacing.md }}>
+        {TUNNEL_OPTIONS.map((option) => {
+          const chosen = tunnel.mode === option.mode;
+          const note = toolNote(option.mode, tools);
+          return (
+            <Pressable
+              key={option.mode}
+              onPress={() => void act(`tunnel-${option.mode}`, () => host.update({ tunnel: option.mode }))}
+              disabled={busy !== null}
+              accessibilityRole="radio"
+              aria-checked={chosen}
+              accessibilityLabel={option.title}
+              style={({ pressed }) => ({
+                flexDirection: 'row',
+                gap: spacing.md,
+                alignItems: 'flex-start',
+                opacity: busy !== null ? 0.5 : pressed ? 0.6 : 1,
+              })}
             >
-              {chosen ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} /> : null}
-            </View>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Body>{option.title}</Body>
-              <Caption>{option.description}</Caption>
-              {note ? <Caption style={{ fontFamily: monoFont }}>{note}</Caption> : null}
-            </View>
-          </Pressable>
-        );
-      })}
+              <View
+                style={{
+                  width: 18,
+                  height: 18,
+                  marginTop: 2,
+                  borderRadius: 9,
+                  borderWidth: 2,
+                  borderColor: chosen ? colors.accent : colors.border,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {chosen ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} /> : null}
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Body>{option.title}</Body>
+                <Caption>{option.description}</Caption>
+                {note ? <Caption style={{ fontFamily: monoFont }}>{note}</Caption> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
 
       {tunnel.state === 'starting' ? <Caption>공개 주소를 여는 중…</Caption> : null}
       {tunnel.message ? (

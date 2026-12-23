@@ -318,6 +318,8 @@ export default function MembersScreen() {
                     <Row gap={spacing.sm} wrap>
                       <Button
                         label={member.role === 'viewer' ? '편집 권한 주기' : '열람 권한으로'}
+                        // 멤버마다 같은 버튼이 되풀이된다 — 듣는 사람도 누구 것인지 알게.
+                        accessibilityLabel={`${member.role === 'viewer' ? '편집 권한 주기' : '열람 권한으로'}, ${member.displayName} 님`}
                         variant="secondary"
                         compact
                         loading={isBusy(member, 'role')}
@@ -326,6 +328,7 @@ export default function MembersScreen() {
                       />
                       <Button
                         label="소유자로 지정"
+                        accessibilityLabel={`소유자로 지정, ${member.displayName} 님`}
                         variant="secondary"
                         compact
                         loading={isBusy(member, 'transfer')}
@@ -334,6 +337,7 @@ export default function MembersScreen() {
                       />
                       <Button
                         label="내보내기"
+                        accessibilityLabel={`내보내기, ${member.displayName} 님`}
                         variant="danger"
                         compact
                         loading={isBusy(member, 'remove')}

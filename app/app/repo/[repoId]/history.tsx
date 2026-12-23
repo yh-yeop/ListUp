@@ -17,6 +17,7 @@ import {
   Screen,
   Subtitle,
   Title,
+  describedBy,
 } from '../../../src/components/ui';
 import { RepoNav } from '../../../src/components/RepoNav';
 import { api } from '../../../src/api/client';
@@ -112,6 +113,10 @@ export default function HistoryScreen() {
                 onPress={() => openSnapshot(snapshot)}
                 accessibilityRole="button"
                 accessibilityLabel={`${snapshot.message || '변경'} 시점의 파일 보기`}
+                {...describedBy(
+                  [`current-${snapshot.id}`, `about-${snapshot.id}`],
+                  `${snapshot.id === headId ? '현재 · ' : ''}${snapshot.author.displayName} · ${formatRelativeTime(snapshot.createdAt)} · 파일 ${snapshot.fileCount}개`,
+                )}
                 style={({ pressed }) => ({
                   flexDirection: 'row',
                   alignItems: 'center',
@@ -128,7 +133,7 @@ export default function HistoryScreen() {
                 />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Body>{snapshot.message || '변경'}</Body>
-                  <Row gap={spacing.md} wrap>
+                  <Row id={`about-${snapshot.id}`} gap={spacing.md} wrap>
                     <Caption>{snapshot.author.displayName}</Caption>
                     <Caption>{formatRelativeTime(snapshot.createdAt)}</Caption>
                     <Caption>
@@ -136,7 +141,7 @@ export default function HistoryScreen() {
                     </Caption>
                   </Row>
                 </View>
-                {snapshot.id === headId ? <Caption>현재</Caption> : null}
+                {snapshot.id === headId ? <Caption id={`current-${snapshot.id}`}>현재</Caption> : null}
                 <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
               </Pressable>
             </View>

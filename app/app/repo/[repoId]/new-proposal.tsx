@@ -378,7 +378,7 @@ export default function NewProposalScreen() {
                   </Row>
                   <IconButton
                     icon="close"
-                    label="이 변경 빼기"
+                    label={`이 변경 빼기, ${change.path || change.originalName}`}
                     onPress={() => removeStaged(change.key)}
                   />
                 </Row>

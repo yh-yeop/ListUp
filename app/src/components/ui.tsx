@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useState, type ComponentProps, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { createContext, useContext, useId, useMemo, useState, type ComponentProps, type ComponentPropsWithRef, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -137,20 +137,32 @@ export function Caption({
   children,
   style,
   numberOfLines,
+  id,
 }: {
   children: ReactNode;
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /** 다른 요소가 설명으로 가리킬 때(aria-describedby). */
+  id?: string;
 }) {
   const { colors } = useTheme();
   return (
     <Text
+      id={id}
       numberOfLines={numberOfLines}
       style={[{ color: colors.textFaint, fontSize: fontSize.xs }, style]}
     >
       {children}
     </Text>
   );
+}
+
+/**
+ * 이름(accessibilityLabel)만으로는 모자란 지금 상태를 덧붙이는 속성 — "○○ 서버로 들어가기" 뒤에 "현재 · 연결됨" 처럼.
+ * 웹은 화면에 보이는 요소를 가리키고(`ids`), 네이티브는 글을 준다(react-native-web 은 accessibilityHint 를 읽지 않는다).
+ */
+export function describedBy(ids: string[], hint: string): object {
+  return Platform.OS === 'web' ? { 'aria-describedby': ids.join(' ') } : { accessibilityHint: hint };
 }
 
 // ---------------------------------------------------------------------------
@@ -409,6 +421,13 @@ export function NavRow({
 // 입력
 // ---------------------------------------------------------------------------
 
+/** Field 가 안의 입력칸에 건네는 이름과 도움말. */
+const FieldContext = createContext<{ label: string; hint?: string; hintId: string } | null>(null);
+
+/**
+ * 입력칸과 그 이름 · 도움말. 안의 `Input` · `PasswordInput` 이 이름과 도움말을 받아 스크린리더에도 읽힌다 —
+ * 위에 글자로만 적으면 칸에 들어갔을 때 무엇을 적는 칸인지 들리지 않는다. 칸이 이름을 직접 정했으면 그것이 먼저다.
+ */
 export function Field({
   label,
   hint,
@@ -419,13 +438,15 @@ export function Field({
   children: ReactNode;
 }) {
   const { colors } = useTheme();
+  const hintId = useId();
+  const field = useMemo(() => ({ label, hint, hintId }), [label, hint, hintId]);
   return (
     <View style={{ gap: spacing.xs }}>
       <Text style={{ color: colors.textMuted, fontSize: fontSize.sm, fontWeight: '600' }}>
         {label}
       </Text>
-      {children}
-      {hint ? <Caption>{hint}</Caption> : null}
+      <FieldContext.Provider value={field}>{children}</FieldContext.Provider>
+      {hint ? <Caption id={hintId}>{hint}</Caption> : null}
     </View>
   );
 }
@@ -434,6 +455,7 @@ const INPUT_FOCUS_BORDER = 2;
 
 export function Input(props: ComponentPropsWithRef<typeof TextInput>) {
   const { colors } = useTheme();
+  const field = useContext(FieldContext);
   const [focused, setFocused] = useState(false);
   // 포커스 때 테두리가 두꺼워져도 안쪽 글자가 움직이지 않게 여백으로 상쇄한다.
   const borderWidth = focused ? INPUT_FOCUS_BORDER : StyleSheet.hairlineWidth;
@@ -443,6 +465,8 @@ export function Input(props: ComponentPropsWithRef<typeof TextInput>) {
     <TextInput
       placeholderTextColor={colors.textFaint}
       {...props}
+      accessibilityLabel={props.accessibilityLabel ?? field?.label}
+      {...(field?.hint ? describedBy([field.hintId], props.accessibilityHint ?? field.hint) : null)}
       onFocus={(event) => {
         setFocused(true);
         props.onFocus?.(event);
@@ -495,8 +519,11 @@ export function Badge({
   label,
   tone = 'neutral',
   icon,
+  id,
 }: {
   label: string;
+  /** 다른 요소가 설명으로 가리킬 때(describedBy). */
+  id?: string;
   tone?: 'neutral' | 'accent' | 'success' | 'danger' | 'warning';
   icon?: IconName;
 }) {
@@ -512,6 +539,7 @@ export function Badge({
 
   return (
     <View
+      id={id}
       style={{
         backgroundColor: picked.bg,
         borderRadius: radius.pill,
@@ -719,14 +747,17 @@ export function Row({
   gap = spacing.sm,
   style,
   wrap,
+  id,
 }: {
   children: ReactNode;
+  id?: string;
   gap?: number;
   style?: StyleProp<ViewStyle>;
   wrap?: boolean;
 }) {
   return (
     <View
+      id={id}
       style={[
         { flexDirection: 'row', alignItems: 'center', gap, flexWrap: wrap ? 'wrap' : 'nowrap' },
         style,

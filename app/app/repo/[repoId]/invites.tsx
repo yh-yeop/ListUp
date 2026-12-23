@@ -181,6 +181,9 @@ export default function InvitesScreen() {
   const past = invites.filter((invite) => !invite.active);
 
   function renderInvite(invite: Invite, index: number) {
+    const code = formatInviteCode(invite.code);
+    /** 초대마다 같은 버튼이 되풀이된다 — 듣는 사람도 어느 코드의 것인지 알게. */
+    const named = (label: string) => ({ label, accessibilityLabel: `${label}, ${code}` });
     return (
       <View key={invite.id}>
         {index > 0 ? <Divider /> : null}
@@ -199,7 +202,7 @@ export default function InvitesScreen() {
                 letterSpacing: 1,
               }}
             >
-              {formatInviteCode(invite.code)}
+              {code}
             </Body>
             <Row gap={spacing.sm}>
               {invite.id === fresh ? <Badge label="방금 만듦" tone="accent" /> : null}
@@ -242,7 +245,7 @@ export default function InvitesScreen() {
           <Row gap={spacing.sm} wrap>
             {invite.active ? (
               <Button
-                label="링크 복사"
+                {...named('링크 복사')}
                 icon="link-outline"
                 compact
                 onPress={() => void copyLink(invite)}
@@ -250,7 +253,7 @@ export default function InvitesScreen() {
             ) : null}
             {invite.active && Platform.OS !== 'web' ? (
               <Button
-                label="공유"
+                {...named('공유')}
                 icon="share-social-outline"
                 variant="secondary"
                 compact
@@ -259,7 +262,8 @@ export default function InvitesScreen() {
             ) : null}
             {invite.active ? (
               <Button
-                label={qrFor === invite.id ? 'QR 닫기' : 'QR 코드'}
+                {...named(qrFor === invite.id ? 'QR 닫기' : 'QR 코드')}
+                expanded={qrFor === invite.id}
                 icon="qr-code-outline"
                 variant="secondary"
                 compact
@@ -268,7 +272,7 @@ export default function InvitesScreen() {
             ) : null}
             {invite.active ? (
               <Button
-                label="코드 복사"
+                {...named('코드 복사')}
                 icon="copy-outline"
                 variant="secondary"
                 compact
@@ -277,7 +281,7 @@ export default function InvitesScreen() {
             ) : null}
             {invite.revokedAt === null && canRevoke(invite) ? (
               <Button
-                label="회수"
+                {...named('회수')}
                 variant="ghost"
                 compact
                 loading={revoking === invite.id}
@@ -288,7 +292,7 @@ export default function InvitesScreen() {
 
           {invite.active && qrFor === invite.id ? (
             <View style={{ alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm }}>
-              <QrCode value={linkFor(invite)} label={`${formatInviteCode(invite.code)} 초대 링크 QR 코드`} />
+              <QrCode value={linkFor(invite)} label={`${code} 초대 링크 QR 코드`} />
               <Caption style={{ textAlign: 'center' }}>
                 {localOnly
                   ? '같은 공유기에 연결된 폰의 카메라로 찍으면 참여 링크가 열립니다.'
