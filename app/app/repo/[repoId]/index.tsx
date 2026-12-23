@@ -38,6 +38,7 @@ import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/
 import { askStaleUpload, confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
 import { hasPendingShare, takePendingShare } from '../../../src/lib/share-inbox';
 import { describeDeleteFolder } from '../../../src/lib/pure/confirm-text';
+import { LIST_PAGE, rowsToShow, windowRows } from '../../../src/lib/pure/list-window';
 import { previewKind } from '../../../src/lib/pure/preview';
 import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
@@ -143,6 +144,8 @@ export default function RepoFilesScreen() {
   const [moveTarget, setMoveTarget] = useState<string | null>(null);
   /** 찾기 결과에서 폴더를 열었을 때 그 파일 — 폴더 안 여러 줄 중 어느 것인지 잠시 칠해 보인다. */
   const [highlight, setHighlight] = useState<string | null>(null);
+  /** 지금 폴더에서 그리는 줄 수 — 「N개 더 보기」로 늘린다(lib/pure/list-window.ts). */
+  const [shownRows, setShownRows] = useState(LIST_PAGE);
 
   // 변경 이력에서 넘어온 과거 시점. 있으면 그 시점의 목록을 읽기 전용으로 보여준다.
   // 폴더 이동은 path 상태만 바꾸므로 snapshot 파라미터는 그대로 유지된다.
@@ -193,6 +196,11 @@ export default function RepoFilesScreen() {
     const timer = setTimeout(() => setHighlight(null), 4000);
     return () => clearTimeout(timer);
   }, [highlight, treeFresh]);
+  // 찾은 파일이 뒤쪽 묶음에 있으면 거기까지 펼친다. 강조가 꺼진 뒤에 도로 접히지 않게 상태에도 남긴다.
+  const highlightAt = highlight && treeFresh ? files.findIndex((file) => file.path === highlight) : -1;
+  const rowLimit = rowsToShow(shownRows, highlightAt === -1 ? -1 : dirs.length + highlightAt);
+  useEffect(() => setShownRows(rowLimit), [rowLimit]);
+  const visible = useMemo(() => windowRows(dirs, files, rowLimit), [dirs, files, rowLimit]);
   const isEditor = hasRole(repo?.role, 'editor');
   // 과거 시점에서는 편집 권한이 있어도 바꿀 수 없다.
   const canEdit = isEditor && !snapshotId;
@@ -276,6 +284,7 @@ export default function RepoFilesScreen() {
     setEditing(null);
     setMenuPath(null);
     setSelected(new Set());
+    setShownRows(LIST_PAGE);
     setPath(nextPath);
     router.setParams({ path: nextPath || undefined });
   }
@@ -500,6 +509,13 @@ export default function RepoFilesScreen() {
   function toggleMenu(targetPath: string) {
     setMenuPath((prev) => (prev === targetPath ? null : targetPath));
   }
+
+  // 줄(memo)에 넘기는 함수는 바뀌지 않아야 한다 — 안 그러면 하나를 고를 때마다 모든 줄이 다시 그려진다. 할 일은 늘 이번
+  // 렌더의 함수가 한다.
+  const rowActions = useRef({ dir: onDirAction, file: onFileAction });
+  rowActions.current = { dir: onDirAction, file: onFileAction };
+  const actOnDir = useCallback((action: DirAction, dir: DirEntry) => rowActions.current.dir(action, dir), []);
+  const actOnFile = useCallback((action: FileAction, file: FileEntry) => rowActions.current.file(action, file), []);
 
   /** 폴더 줄에서 누른 것. 펼친 메뉴의 동작은 메뉴를 닫고 실행한다. */
   function onDirAction(action: DirAction, dir: DirEntry) {
@@ -1281,7 +1297,7 @@ export default function RepoFilesScreen() {
                     />
                   ) : (
                     <>
-                      {dirs.map((dir, index) =>
+                      {visible.dirs.map((dir, index) =>
                         editing?.path === dir.path ? (
                           <View key={dir.path}>
                             {index > 0 ? <Divider /> : null}
@@ -1304,12 +1320,12 @@ export default function RepoFilesScreen() {
                             busy={busyPath === dir.path}
                             menuOpen={menuPath === dir.path}
                             canEdit={canEdit}
-                            onAction={onDirAction}
+                            onAction={actOnDir}
                           />
                         ),
                       )}
 
-                      {files.map((file, index) => {
+                      {visible.files.map((file, index) => {
                         const divider = index > 0 || dirs.length > 0;
                         if (editing?.path === file.path) {
                           return (
@@ -1334,7 +1350,7 @@ export default function RepoFilesScreen() {
                             divider={divider}
                             isNew={newPaths.has(file.path)}
                             checked={selected.has(file.path)}
-                            onAction={onFileAction}
+                            onAction={actOnFile}
                           />
                         ) : (
                           <FileRow
@@ -1347,10 +1363,24 @@ export default function RepoFilesScreen() {
                             highlighted={highlight === file.path}
                             canEdit={canEdit}
                             hasVersions={!snapshotId}
-                            onAction={onFileAction}
+                            onAction={actOnFile}
                           />
                         );
                       })}
+                      {visible.rest > 0 ? (
+                        <>
+                          <Divider />
+                          <View style={{ padding: spacing.md, alignItems: 'center' }}>
+                            <Button
+                              label={`${visible.rest}개 더 보기`}
+                              icon="chevron-down"
+                              variant="ghost"
+                              compact
+                              onPress={() => setShownRows(rowLimit + LIST_PAGE)}
+                            />
+                          </View>
+                        </>
+                      ) : null}
                     </>
                   )}
                 </Card>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { duplicateKeys, isPathStaged, mergeStaged, type StagedChange } from '../src/lib/pure/staged-changes';
+import { duplicateKeys, isPathStaged, mergeStaged, stagedPathSet, type StagedChange } from '../src/lib/pure/staged-changes';
 
 let seq = 0;
 const upload = (path: string, hash = 'h'): StagedChange => ({
@@ -109,6 +109,15 @@ describe('duplicateKeys', () => {
 
   it('올바르지 않은 경로끼리는 겹침으로 보지 않는다', () => {
     assert.equal(duplicateKeys([upload(''), upload('')]).size, 0);
+  });
+});
+
+describe('stagedPathSet', () => {
+  it('isPathStaged 와 같은 판정 — 정규화한 경로로, 쓸 수 없는 경로는 뺀다', () => {
+    const line = (path: string) => ({ key: path, path, blobHash: null, size: 0, originalName: path });
+    const staged = [line('문서//a.txt'), line('../x'), line('b.txt')];
+    assert.deepEqual([...stagedPathSet(staged)], ['문서/a.txt', 'b.txt']);
+    assert.equal(isPathStaged(staged, '문서/a.txt'), true);
   });
 });
 

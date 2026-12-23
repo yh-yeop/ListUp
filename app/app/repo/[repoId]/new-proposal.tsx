@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { formatBytes, normalizePath, type TreeListing } from '@listup/shared';
+import { formatBytes, normalizePath, type FileEntry, type TreeListing } from '@listup/shared';
 import {
   Badge,
   Body,
@@ -23,8 +23,9 @@ import {
 import { ApiError, api, getMaxUploadBytes, getServerLimits } from '../../../src/api/client';
 import { confirmAction, notify, notifyError } from '../../../src/lib/dialogs';
 import { pickFiles } from '../../../src/lib/files';
+import { LIST_PAGE, windowRows } from '../../../src/lib/pure/list-window';
 import { describeTooManyChanges } from '../../../src/lib/pure/proposal-parts';
-import { duplicateKeys, isPathStaged, mergeStaged, type StagedChange } from '../../../src/lib/pure/staged-changes';
+import { duplicateKeys, isPathStaged, mergeStaged, stagedPathSet, type StagedChange } from '../../../src/lib/pure/staged-changes';
 import { OFFLINE_HINT } from '../../../src/lib/pure/transfer-report';
 import { canonicalPath, describeSkippedNames, usablePath } from '../../../src/lib/pure/upload-check';
 import { isAbandoned, uploadMany } from '../../../src/lib/transfer';
@@ -80,6 +81,15 @@ export default function NewProposalScreen() {
     async () => (await api.listFiles(repoId, browsePath)).tree,
     [repoId, browsePath],
   );
+
+  // 파일이 많은 폴더는 나눠 그린다. 폴더를 옮기면 처음부터.
+  const [shownRows, setShownRows] = useState(LIST_PAGE);
+  useEffect(() => setShownRows(LIST_PAGE), [browsePath]);
+  const visible = useMemo(
+    () => windowRows(treeState.data?.dirs ?? [], treeState.data?.files ?? [], shownRows),
+    [treeState.data, shownRows],
+  );
+  const stagedPaths = useMemo(() => stagedPathSet(staged), [staged]);
 
   // 작성 중인 내용이 있으면 뒤로 가기 전에 한 번 확인한다.
   // 첫 파일을 담는 중에도 (아직 staged 가 비어 있어도) 나가면 그 작업이 버려지므로 확인한다.
@@ -208,7 +218,8 @@ export default function NewProposalScreen() {
     }
   }
 
-  function stageDeletion(filePath: string) {
+  // 줄(memo)에 넘기는 함수라 바뀌지 않게 — setStaged 만 써서 이번 렌더의 값이 필요 없다.
+  const stageDeletionOf = useCallback((filePath: string) => {
     setStaged((prev) => {
       // 경로 칸에 `a//b.txt` 처럼 적어 둔 줄도 같은 파일이다 — 정규화해서 견준다.
       if (isPathStaged(prev, filePath)) return prev;
@@ -223,7 +234,7 @@ export default function NewProposalScreen() {
         },
       ];
     });
-  }
+  }, []);
 
   function updatePath(key: string, nextPath: string) {
     setStaged((prev) =>
@@ -450,7 +461,7 @@ export default function NewProposalScreen() {
           </View>
         ) : treeState.data ? (
           <>
-            {treeState.data.dirs.map((dir) => (
+            {visible.dirs.map((dir) => (
               <Pressable
                 key={dir.path}
                 onPress={() => setBrowsePath(dir.path)}
@@ -472,39 +483,29 @@ export default function NewProposalScreen() {
               </Pressable>
             ))}
 
-            {treeState.data.files.map((file) => {
-              const alreadyStaged = isPathStaged(staged, file.path);
-              return (
-                <View key={file.path}>
-                  <Divider />
-                  <Pressable
-                    onPress={() => stageDeletion(file.path)}
-                    accessibilityRole="button"
-                    disabled={alreadyStaged}
-                    style={({ pressed }) => ({
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: spacing.md,
-                      paddingHorizontal: spacing.lg,
-                      paddingVertical: spacing.md,
-                      opacity: alreadyStaged ? 0.5 : 1,
-                      backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
-                    })}
-                  >
-                    <Ionicons name="document-outline" size={18} color={colors.textMuted} />
-                    <View style={{ flex: 1 }}>
-                      <Body numberOfLines={1}>{file.name}</Body>
-                      <Caption>{formatBytes(file.size)}</Caption>
-                    </View>
-                    {alreadyStaged ? (
-                      <Caption>담김</Caption>
-                    ) : (
-                      <Caption style={{ color: colors.danger }}>삭제 담기</Caption>
-                    )}
-                  </Pressable>
+            {visible.files.map((file) => (
+              <DeletableRow
+                key={file.path}
+                file={file}
+                staged={stagedPaths.has(normalizePath(file.path) ?? file.path)}
+                onPress={stageDeletionOf}
+              />
+            ))}
+
+            {visible.rest > 0 ? (
+              <>
+                <Divider />
+                <View style={{ padding: spacing.md, alignItems: 'center' }}>
+                  <Button
+                    label={`${visible.rest}개 더 보기`}
+                    icon="chevron-down"
+                    variant="ghost"
+                    compact
+                    onPress={() => setShownRows((prev) => prev + LIST_PAGE)}
+                  />
                 </View>
-              );
-            })}
+              </>
+            ) : null}
 
             {treeState.data.dirs.length === 0 && treeState.data.files.length === 0 ? (
               <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md }}>
@@ -517,3 +518,42 @@ export default function NewProposalScreen() {
     </Screen>
   );
 }
+
+/** 저장소에 있는 파일 한 줄 — 누르면 지우는 변경으로 담는다. 제목을 한 글자 칠 때마다 수백 줄을 다시 그리지 않게 memo. */
+const DeletableRow = memo(function DeletableRow({
+  file,
+  staged,
+  onPress,
+}: {
+  file: FileEntry;
+  staged: boolean;
+  onPress: (path: string) => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View>
+      <Divider />
+      <Pressable
+        onPress={() => onPress(file.path)}
+        accessibilityRole="button"
+        disabled={staged}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: spacing.md,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.md,
+          opacity: staged ? 0.5 : 1,
+          backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+        })}
+      >
+        <Ionicons name="document-outline" size={18} color={colors.textMuted} />
+        <View style={{ flex: 1 }}>
+          <Body numberOfLines={1}>{file.name}</Body>
+          <Caption>{formatBytes(file.size)}</Caption>
+        </View>
+        {staged ? <Caption>담김</Caption> : <Caption style={{ color: colors.danger }}>삭제 담기</Caption>}
+      </Pressable>
+    </View>
+  );
+});

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { type ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 import { formatBytes, formatRelativeTime, type DirEntry, type FileEntry } from '@listup/shared';
 import { previewKind } from '../lib/pure/preview';
@@ -88,8 +88,11 @@ function RowMenu({ children }: { children: ReactNode }) {
   );
 }
 
+// 아래 줄들은 memo 다 — 하나를 고르거나 메뉴를 펼칠 때 수백 줄을 다시 그리지 않게. onAction 은 렌더마다 바뀌지 않는
+// 함수를 넘겨야 한다.
+
 /** 폴더 한 줄. */
-export function DirRow({
+export const DirRow = memo(function DirRow({
   dir,
   divider,
   isNew,
@@ -174,10 +177,10 @@ export function DirRow({
       ) : null}
     </View>
   );
-}
+});
 
 /** 파일 한 줄. */
-export function FileRow({
+export const FileRow = memo(function FileRow({
   file,
   divider,
   isNew,
@@ -280,10 +283,10 @@ export function FileRow({
       ) : null}
     </View>
   );
-}
+});
 
 /** 「여러 개 고르기」 중의 파일 한 줄 — 줄 전체가 체크 상자다. */
-export function PickRow({
+export const PickRow = memo(function PickRow({
   file,
   divider,
   isNew,
@@ -324,7 +327,7 @@ export function PickRow({
       </Pressable>
     </View>
   );
-}
+});
 
 export function iconForMime(mimeType: string): 'image-outline' | 'musical-notes-outline' | 'videocam-outline' | 'document-text-outline' | 'archive-outline' | 'document-outline' {
   if (mimeType.startsWith('image/')) return 'image-outline';

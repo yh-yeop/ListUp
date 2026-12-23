@@ -24,6 +24,7 @@ import { ApiError, api, getServerLimits, resolveApiUrl } from '../../../src/api/
 import { askStaleUpload, confirmAction, notify, notifyError, notifySuccess } from '../../../src/lib/dialogs';
 import { compareFolder, listRepoFolder, type RepoFile } from '../../../src/lib/folder-compare';
 import { localFolderSupported, pickLocalFolder, type LocalEntry, type LocalFolder } from '../../../src/lib/local-folder';
+import { LIST_PAGE } from '../../../src/lib/pure/list-window';
 import { OFFLINE_HINT, describeCommitFailure } from '../../../src/lib/pure/transfer-report';
 import { wantsExpect } from '../../../src/lib/pure/bulk-move';
 import { createInParts, proposalPartCount, splitProposal } from '../../../src/lib/pure/proposal-parts';
@@ -35,7 +36,7 @@ import { fontSize, monoFont, spacing, useTheme } from '../../../src/theme';
 type Tab = 'repoOnly' | 'localOnly' | 'both';
 
 /** 한 번에 그리는 최대 줄 수 — 수천 개를 한꺼번에 그리면 느리다. 고르기는 전체에 적용된다. */
-const PAGE = 200;
+const PAGE = LIST_PAGE;
 
 /**
  * 내 폴더와 비교 — 저장소에서 보고 있던 폴더와 기기에서 고른 폴더를 파일 이름으로 견준다.

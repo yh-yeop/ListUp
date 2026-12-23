@@ -90,6 +90,16 @@ export function duplicateKeys(staged: readonly StagedChange[]): Set<string> {
   return duplicated;
 }
 
+/** 담긴 경로들(정규화한 것) — 목록의 줄마다 담겼는지 볼 때 줄마다 전체를 훑지 않게 한 번만 만든다. */
+export function stagedPathSet(staged: readonly StagedChange[]): Set<string> {
+  const paths = new Set<string>();
+  for (const change of staged) {
+    const normalized = normalizePath(change.path);
+    if (normalized !== null) paths.add(normalized);
+  }
+  return paths;
+}
+
 /**
  * 그 경로가 이미 담겨 있는지 — 「삭제 담기」를 막는 데 쓴다. 예전에는 글자 그대로 비교해, 올림 줄의 경로를
  * `a//b.txt` 처럼 적어 두면 같은 파일을 삭제로도 담을 수 있었다.
