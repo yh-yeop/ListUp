@@ -6,7 +6,7 @@ import { ApiError, api, getServerLimits } from '../src/api/client';
 import { RememberLogin } from '../src/components/RememberLogin';
 import { credentialsSupported } from '../src/lib/credentials';
 import { PendingInviteNote } from '../src/components/InviteSummary';
-import { clearPendingInvite, isUnusableInviteStatus, peekPendingInvite, setPendingInvite } from '../src/lib/invite-link';
+import { clearPendingInvite, isUnusableInviteStatus, markPendingInviteSeen, peekPendingInvite, setPendingInvite } from '../src/lib/invite-link';
 import { asksForInvite, inviteCodeFrom } from '../src/lib/pure/invite-input';
 import { useAsync } from '../src/lib/useAsync';
 import { INVITE_CODE_LENGTH, LOGIN_ID_RULE, MAX_LOGIN_ID_LENGTH } from '@listup/shared';
@@ -57,8 +57,12 @@ export default function SignupScreen() {
       }
       // 연결·잠시 막힘 따위는 가입 요청이 같은 이유로 알려 준다.
     }
-    // 가입 뒤 첫 화면이 이 코드로 참여를 이어 간다(api.signup 도 여기서 꺼내 보낸다).
-    if (!pending) setPendingInvite(code, server);
+    // 가입 뒤 첫 화면이 이 코드로 참여를 이어 간다(api.signup 도 여기서 꺼내 보낸다). 가입하면서 이미 참여했으니
+    // 다시 묻지 않고 바로 그 저장소를 연다.
+    if (!pending) {
+      setPendingInvite(code, server);
+      markPendingInviteSeen(code);
+    }
     return true;
   }
 
