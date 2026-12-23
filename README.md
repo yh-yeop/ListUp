@@ -570,7 +570,7 @@ python scripts/merge_telemetry.py 받은파일폴더/ -o merged.csv
 
 ```bash
 npm run check:sync  # 문서·코드 짝 검사 (환경변수 표·버전·릴리즈 노트·공개하면 안 되는 주소)
-npm test          # 서버 테스트 (HTTP 수준) + 앱 순수 로직 단위 테스트
+npm test          # 서버(HTTP 수준) + 앱 순수 로직 + MCP + PC 앱·스크립트 단위 테스트
 npm run typecheck # 서버 + 앱 타입 검사
 npm run test:e2e  # 웹 흐름 테스트 (웹을 두 모드로 빌드하고 브라우저로)
 npm run test:desktop  # PC 앱 흐름 테스트 (Electron 으로 이 PC 서버 켜기·들어가기·재설정 코드·백업·자동 업데이트)
