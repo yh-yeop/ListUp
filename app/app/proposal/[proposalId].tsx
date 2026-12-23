@@ -34,6 +34,7 @@ import { confirmAction, notify, notifyError, notifySuccess } from '../../src/lib
 import { downloadFile } from '../../src/lib/files';
 import { listRepoFolder } from '../../src/lib/folder-compare';
 import { countChanges } from '../../src/lib/pure/confirm-text';
+import { previewKind } from '../../src/lib/pure/preview';
 import { describeReproposal, planReproposal } from '../../src/lib/pure/repropose';
 import { useAsync } from '../../src/lib/useAsync';
 import { useAuth } from '../../src/state/auth';
@@ -425,6 +426,8 @@ function ChangeRow({
 
   const tone = change.op === 'add' ? 'success' : change.op === 'delete' ? 'danger' : 'accent';
   const name = baseName(change.path);
+  const previewable =
+    change.blobHash !== null && previewKind({ path: change.path, size: change.size, mimeType: change.mimeType ?? '' }) !== null;
   // 병합·닫힘 뒤에는 현재본이 이미 바뀌었을 수 있으므로 제안 당시 스냅샷의 원본을 내려준다.
   const baseIsCurrent = status === 'open';
 
@@ -469,6 +472,18 @@ function ChangeRow({
       </Row>
 
       <Row gap={spacing.sm} wrap>
+        {previewable ? (
+          <Button
+            label="미리 보기"
+            accessibilityLabel={`미리 보기, ${change.path}`}
+            icon="eye-outline"
+            variant="secondary"
+            compact
+            onPress={() =>
+              router.push(`/repo/${repoId}/preview?proposal=${proposalId}&path=${encodeURIComponent(change.path)}`)
+            }
+          />
+        ) : null}
         {change.blobHash ? (
           <Button
             label="제안본 받기"

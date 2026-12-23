@@ -241,7 +241,7 @@ app/
 │  ├─ help / troubleshoot     사용법(낱말 풀이·처음 순서·문제별 길) · 연결 문제 해결(이유별 확인 목록) — 로그인과 무관하게 열림
 │  ├─ telemetry               실행 기록 — 켜기/끄기·내보내기·삭제·디버그(테스트 에러·강제 종료 흉내). 로그인 전후 모두
 │  ├─ my-proposals            내 제안 — 저장소를 가로질러, 반영·닫힘·남의 의견을 새 소식으로
-│  ├─ repo/[repoId]/          index(파일) · proposals · new-proposal · members · invites · history · activity(소유자) · preview(그림·글 미리 보기)
+│  ├─ repo/[repoId]/          index(파일) · proposals · new-proposal · members · invites · history · activity(소유자) · preview(그림·글 미리 보기 — 제안에 담긴 파일도)
 │  └─ proposal/[proposalId]   제안 상세 · 리뷰 · 병합
 └─ src/
    ├─ api/client.ts           타입이 붙은 API 래퍼, 401 시 자동 로그아웃
@@ -326,6 +326,7 @@ app/
    │  └─ server-url.ts        일부만 적은 서버 주소(192.168.0.10, 이름만)를 확인해 볼 후보로(serverUrlCandidates), 앞에서부터 처음 닿은 후보 고르기(firstReachable) ← state/servers
    ├─ components/             공용 UI + 저장소 탭 네비게이션 + 제안 상태 배지
    │  ├─ FileRows.tsx         파일 화면의 줄(폴더·파일·고르기)과 ⋯ 메뉴 — 누르는 자리와 오른쪽 버튼을 나란히(버튼 안의 버튼이 없게)
+   │  ├─ PreviewBody.tsx      그림·글 미리 보기의 내용(주소에서 받아 그림) — 저장소 파일과 제안에 담긴 파일이 같이 씀 ← repo/[repoId]/preview
    │  ├─ RecoveryCodesCard.tsx 내 정보의 복구 코드 — 남은 수, 비밀번호 확인 후 새로 만들기, 원문은 한 번만
    │  ├─ AccountNoticeCard.tsx 저장소 목록 맨 위 계정 안내(찾은 아이디·남은 코드, 가입 직후 복구 코드 권유)
    │  ├─ InviteSummary.tsx    초대 미리보기(어떤 저장소·권한) — 참여·로그인·가입 화면이 같이 씀, 로그인 전 미리보기 훅
