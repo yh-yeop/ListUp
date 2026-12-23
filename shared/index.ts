@@ -331,7 +331,8 @@ export function normalizePath(input: string): string | null {
     // eslint-disable-next-line no-control-regex
     if (/[\u0000-\u001f\u007f]/.test(seg)) return null;
     // format 문자(Cf: 제로폭 공백, RTL 오버라이드 등)는 보이지 않아 같은 이름처럼 보이는 다른 경로를 만든다.
-    if (/\p{Cf}/u.test(seg)) return null;
+    // 이모지를 잇는 제로폭 연결자(👨‍👩‍👧 의 U+200D)만 예외 — 폰에서 흔한 파일 이름이고, 이모지 사이에서만 받으므로 속일 수 없다.
+    if (/\p{Cf}/u.test(withoutEmojiJoiners(seg))) return null;
     if (seg.length > 255) return null;
     segments.push(seg);
   }
@@ -340,6 +341,18 @@ export function normalizePath(input: string): string | null {
   const joined = segments.join('/');
   if (joined.length > MAX_PATH_LENGTH) return null;
   return joined;
+}
+
+/** 이모지와 이모지 사이의 연결자(U+200D). 앞 이모지에는 모양 선택자(FE0F)·피부색이 붙을 수 있다. */
+const EMOJI_JOINER = /(\p{Extended_Pictographic}[\u{fe0f}\u{1f3fb}-\u{1f3ff}]*)\u200d(?=\p{Extended_Pictographic})/gu;
+
+function withoutEmojiJoiners(name: string): string {
+  return name.replace(EMOJI_JOINER, '$1');
+}
+
+/** 이어 붙인 이모지가 든 경로인지 — API_LEVEL 9 미만 서버는 이런 이름을 거절하므로 앱이 올리기 전에 가른다. */
+export function hasJoinedEmoji(path: string): boolean {
+  return path.includes('\u200d');
 }
 
 /** 디렉터리 경로 정규화. 루트는 빈 문자열. */
@@ -546,6 +559,11 @@ export const MAX_INBOX_NOTES = 200;
 
 export const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
 export const MAX_FILES_PER_REPO = 5000;
+/** 변경 제안 하나에 담을 수 있는 파일 수. */
+export const MAX_PROPOSAL_CHANGES = 200;
+export const MAX_PROPOSAL_TITLE_LENGTH = 120;
+/** 커밋 설명(변경 이력에 남는 한 줄)의 최대 길이. */
+export const MAX_COMMIT_MESSAGE_LENGTH = 200;
 export const MAX_NAME_LENGTH = 80;
 export const MAX_DESCRIPTION_LENGTH = 500;
 
@@ -613,11 +631,13 @@ export const API_VERSION = 1;
  *   내 파일함(`POST /inbox` — 사람마다 하나인 개인 저장소, 저장소의 `personal`)과 메모(`/inbox/notes`),
  *   health 의 `instanceId`(주소가 달라도 같은 서버인지 — 앱이 집·밖 주소를 바꿔 붙을 때 확인).
  *   없는 서버에서는 앱이 기기 연결·내 파일함·메모를 숨기고, 주소 자동 전환을 하지 않는다.
+ * - 9: 초대받은 사람만 가입(health 의 `signup`, 가입의 `inviteCode`), 이어 붙인 이모지(👨‍👩‍👧)가 든 파일 이름.
+ *   없는 서버에서는 앱이 누구나 가입할 수 있는 것으로 보고, 그런 이름의 파일은 올리기 전에 골라 알린다.
  *
  * API_VERSION 을 올리지 않은 이유: 옛 앱(1.1.0)은 API_VERSION 이 같아야만 들어가서, 올리면 멀쩡히
  * 쓸 수 있는 새 서버에서 옛 앱이 모두 막힌다.
  */
-export const API_LEVEL = 8;
+export const API_LEVEL = 9;
 
 /** 이 앱이 쓰는 기능이 있는 가장 낮은 서버 API_LEVEL. 앱의 업로드·내려받기가 수준 2 를 쓴다. */
 export const REQUIRED_SERVER_API_LEVEL = 2;
@@ -643,7 +663,14 @@ export interface HealthResponse {
    * (인증 비밀에서 한 방향으로 만든다). 앱이 기억해 둔 다른 주소로 바꿔 붙기 전에 견준다. API_LEVEL 8 미만 서버에는 없다.
    */
   instanceId?: string;
+  /**
+   * 새 계정을 만들 수 있는 사람 — `open` 누구나, `invite` 쓸 수 있는 초대 코드를 가진 사람만(LISTUP_SIGNUP).
+   * API_LEVEL 9 미만 서버에는 없다(누구나).
+   */
+  signup?: SignupPolicy;
 }
+
+export type SignupPolicy = 'open' | 'invite';
 
 // ---------------------------------------------------------------------------
 // 전송

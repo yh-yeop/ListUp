@@ -3,6 +3,8 @@ import type { ChangeOp, MyProposal, ProposalDetail, ProposalStatus } from '@list
 import {
   MAX_DESCRIPTION_LENGTH,
   MAX_FILES_PER_REPO,
+  MAX_PROPOSAL_CHANGES,
+  MAX_PROPOSAL_TITLE_LENGTH,
   baseName,
   hasRole,
   normalizePath,
@@ -30,9 +32,7 @@ import {
 } from '../services/proposals.ts';
 import { assertRepoBytes, sendBlob } from './files.ts';
 
-const MAX_CHANGES = 200;
 const MAX_COMMENT_LENGTH = 2000;
-const MAX_TITLE_LENGTH = 120;
 
 /**
  * 반영·닫기의 결정 기록. 바인딩 순서: decided_at, decided_by, 요청한 사람, 지금.
@@ -60,7 +60,7 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
     const { repo } = requireAccess(db, repoId, user.id, 'viewer');
     const input = body(req);
 
-    const title = requiredString(input, 'title', { max: MAX_TITLE_LENGTH, label: '제목' });
+    const title = requiredString(input, 'title', { max: MAX_PROPOSAL_TITLE_LENGTH, label: '제목' });
     const description = optionalString(input, 'description', {
       max: MAX_DESCRIPTION_LENGTH * 4,
       label: '설명',
@@ -70,8 +70,8 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
     if (!Array.isArray(rawChanges) || rawChanges.length === 0) {
       throw badRequest('변경 내용이 없습니다. 파일을 추가하거나 삭제해 주세요.');
     }
-    if (rawChanges.length > MAX_CHANGES) {
-      throw badRequest(`한 제안에는 최대 ${MAX_CHANGES}개의 파일만 담을 수 있습니다.`);
+    if (rawChanges.length > MAX_PROPOSAL_CHANGES) {
+      throw badRequest(`한 제안에는 최대 ${MAX_PROPOSAL_CHANGES}개의 파일만 담을 수 있습니다.`);
     }
 
     const base = readManifest(db, repo.head_snapshot_id);
@@ -447,7 +447,7 @@ export async function registerProposalRoutes(app: FastifyInstance, ctx: AppConte
     const title =
       input.title === undefined
         ? row.title
-        : requiredString(input, 'title', { max: MAX_TITLE_LENGTH, label: '제목' });
+        : requiredString(input, 'title', { max: MAX_PROPOSAL_TITLE_LENGTH, label: '제목' });
     const description =
       input.description === undefined
         ? row.description

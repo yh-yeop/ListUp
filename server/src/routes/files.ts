@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  MAX_COMMIT_MESSAGE_LENGTH,
   MAX_FILES_PER_REPO,
   MAX_NAME_LENGTH,
   MAX_PATH_LENGTH,
@@ -198,7 +199,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     const { repoId } = req.params as { repoId: string };
     requireAccess(db, repoId, user.id, 'editor');
     const input = body(req);
-    const message = optionalString(input, 'message', { max: 200, label: '설명' });
+    const message = optionalString(input, 'message', { max: MAX_COMMIT_MESSAGE_LENGTH, label: '설명' });
 
     const rawChanges = input.changes;
     if (!Array.isArray(rawChanges) || rawChanges.length === 0) throw badRequest('반영할 파일이 없습니다.');
