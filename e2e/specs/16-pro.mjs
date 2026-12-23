@@ -214,8 +214,16 @@ export default async function run(t, env) {
   await page.waitForURL((url) => url.searchParams.get('path') === '폴더');
   const row = page.getByRole('button', { name: '안쪽.txt 미리 보기' }).first();
   await row.waitFor();
-  const paint = await row.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const other = await page.getByRole('button', { name: 'b.txt 미리 보기' }).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  // 색은 버튼이 아니라 줄 전체를 감싼 자리에 있다(받기·더보기 버튼까지 칠한다) — 버튼 뒤로 처음 보이는 바탕색을 본다.
+  const behind = (el) => {
+    for (let at = el; at; at = at.parentElement) {
+      const color = getComputedStyle(at).backgroundColor;
+      if (color && color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+    }
+    return '없음';
+  };
+  const paint = await row.evaluate(behind);
+  const other = await page.getByRole('button', { name: 'b.txt 미리 보기' }).first().evaluate(behind);
   t.must(paint !== other, `찾은 파일 줄을 칠해 보인다 (${paint} vs ${other})`);
 
   // 폴더 지우기도 되돌릴 수 있다 — 안의 파일을 읽은 내용대로 지우는 커밋 하나.
