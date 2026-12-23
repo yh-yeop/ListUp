@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { formatBytes, formatRelativeTime } from '@listup/shared';
 import { ApiError } from '../api/client';
 import { listRepoFolder, type RepoFile } from '../lib/folder-compare';
 import { previewKind } from '../lib/pure/preview';
 import { MAX_SEARCH_RESULTS, prepareSearch, searchPrepared } from '../lib/search';
 import { fontSize, spacing, useTheme } from '../theme';
+import { PressableRow } from './FileRows';
 import { Caption, Card, Divider, EmptyState, ErrorNotice, IconButton, Loading } from './ui';
 
 /**
@@ -105,18 +106,31 @@ export function SearchResults({
             return (
               <View key={file.path}>
                 {index > 0 ? <Divider /> : null}
-                <Pressable
+                <PressableRow
                   onPress={() => onOpenFile(file)}
-                  accessibilityRole="button"
                   accessibilityLabel={`${file.name} ${previewKind(file) ? '미리 보기' : '내려받기'}`}
-                  style={({ pressed }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: spacing.md,
-                    paddingVertical: spacing.md,
-                    paddingHorizontal: spacing.lg,
-                    backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
-                  })}
+                  actions={
+                    busyPath === file.path ? (
+                      <ActivityIndicator size="small" color={colors.textMuted} />
+                    ) : (
+                      // 세 개를 붙여 둔다 — 간격까지 두면 좁은 폰에서 이름이 몇 글자 남지 않는다.
+                      <View style={{ flexDirection: 'row' }}>
+                        <IconButton
+                          icon="folder-open-outline"
+                          label={`${file.name} 이(가) 있는 폴더 열기`}
+                          onPress={() => onOpenFolder(folder, file.path)}
+                        />
+                        {onVersions ? (
+                          <IconButton icon="time-outline" label={`${file.name} 버전`} onPress={() => onVersions(file.path)} />
+                        ) : null}
+                        <IconButton
+                          icon="download-outline"
+                          label={`${file.name} 내려받기`}
+                          onPress={() => onDownload(file.path, file.name)}
+                        />
+                      </View>
+                    )
+                  }
                 >
                   <Ionicons name="document-outline" size={20} color={colors.textMuted} />
                   <View style={{ flex: 1 }}>
@@ -128,26 +142,7 @@ export function SearchResults({
                       {formatBytes(file.size)} · {formatRelativeTime(file.updatedAt)}
                     </Caption>
                   </View>
-                  {busyPath === file.path ? (
-                    <ActivityIndicator size="small" color={colors.textMuted} />
-                  ) : (
-                    <>
-                      <IconButton
-                        icon="folder-open-outline"
-                        label={`${file.name} 이(가) 있는 폴더 열기`}
-                        onPress={() => onOpenFolder(folder, file.path)}
-                      />
-                      {onVersions ? (
-                        <IconButton icon="time-outline" label={`${file.name} 버전`} onPress={() => onVersions(file.path)} />
-                      ) : null}
-                      <IconButton
-                        icon="download-outline"
-                        label={`${file.name} 내려받기`}
-                        onPress={() => onDownload(file.path, file.name)}
-                      />
-                    </>
-                  )}
-                </Pressable>
+                </PressableRow>
               </View>
             );
           })}

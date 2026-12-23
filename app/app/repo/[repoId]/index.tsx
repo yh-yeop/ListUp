@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, RefreshControl, Text, View, type TextInput } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, RefreshControl, Text, View, type TextInput } from 'react-native';
 import {
   MAX_FILES_PER_REPO,
   ROLE_LABEL,
@@ -10,6 +10,7 @@ import {
   formatRelativeTime,
   hasRole,
   normalizePath,
+  type DirEntry,
   type FileEntry,
   type RepoSummary,
   type TreeListing,
@@ -23,13 +24,13 @@ import {
   Divider,
   EmptyState,
   ErrorNotice,
-  IconButton,
   Input,
   Loading,
   Row,
   Screen,
   Title,
 } from '../../../src/components/ui';
+import { DirRow, FileRow, PickRow, iconForMime, type DirAction, type FileAction } from '../../../src/components/FileRows';
 import { InboxNotes } from '../../../src/components/InboxNotes';
 import { Breadcrumb, RepoNav } from '../../../src/components/RepoNav';
 import { SearchResults } from '../../../src/components/SearchResults';
@@ -88,14 +89,8 @@ import { useAsync } from '../../../src/lib/useAsync';
 import { useAuth } from '../../../src/state/auth';
 import { fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
 
-/** 웹에서 칠한 줄을 화면 가운데로 — 긴 폴더에서 찾은 파일이 아래에 묻히지 않게. 앱은 그대로 둔다. */
 /** 되돌리기 버튼을 줄 수 없을 때의 안내. */
 const TRASH_HINT = '변경 이력 → 휴지통에서 되돌릴 수 있습니다.';
-
-function scrollIntoViewOnWeb(node: unknown) {
-  if (Platform.OS !== 'web' || !node) return;
-  (node as { scrollIntoView?: (options: object) => void }).scrollIntoView?.({ block: 'center' });
-}
 
 interface RepoView {
   repo: RepoSummary;
@@ -506,12 +501,28 @@ export default function RepoFilesScreen() {
     setMenuPath((prev) => (prev === targetPath ? null : targetPath));
   }
 
-  /** 펼친 메뉴의 동작 — 메뉴를 닫고 실행한다. */
-  function fromMenu(action: () => void) {
-    return () => {
-      setMenuPath(null);
-      action();
-    };
+  /** 폴더 줄에서 누른 것. 펼친 메뉴의 동작은 메뉴를 닫고 실행한다. */
+  function onDirAction(action: DirAction, dir: DirEntry) {
+    if (action === 'menu') return toggleMenu(dir.path);
+    if (action === 'open') return openFolder(dir.path);
+    if (action === 'download') return void download(dir.path, `${dir.name}.zip`, true);
+    setMenuPath(null);
+    if (action === 'copyPath') void copyPath(dir.path);
+    else if (action === 'rename') startRename(dir.path, true);
+    else if (action === 'remove') void remove(dir.path, true);
+  }
+
+  /** 파일 줄에서 누른 것. */
+  function onFileAction(action: FileAction, file: FileEntry) {
+    if (action === 'toggle') return toggleSelected(file.path);
+    if (action === 'menu') return toggleMenu(file.path);
+    if (action === 'open') return openFile(file);
+    if (action === 'download') return void download(file.path, file.name);
+    setMenuPath(null);
+    if (action === 'copyPath') void copyPath(file.path);
+    else if (action === 'versions') openVersions(file.path);
+    else if (action === 'rename') startRename(file.path, false);
+    else if (action === 'remove') void remove(file.path, false);
   }
 
   /** 줄을 누르면 — 볼 수 있는 파일(그림·글)은 미리 보기로, 아니면 바로 받는다. */
@@ -1270,10 +1281,10 @@ export default function RepoFilesScreen() {
                     />
                   ) : (
                     <>
-                      {dirs.map((dir, index) => (
-                        <View key={dir.path}>
-                          {index > 0 ? <Divider /> : null}
-                          {editing?.path === dir.path ? (
+                      {dirs.map((dir, index) =>
+                        editing?.path === dir.path ? (
+                          <View key={dir.path}>
+                            {index > 0 ? <Divider /> : null}
                             <RenameRow
                               icon="folder"
                               value={editing.value}
@@ -1283,231 +1294,63 @@ export default function RepoFilesScreen() {
                               onConfirm={() => void confirmRename()}
                               onCancel={() => setEditing(null)}
                             />
-                          ) : (
-                            <Pressable
-                              onPress={() => openFolder(dir.path)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${dir.name} 폴더 열기`}
-                              style={({ pressed }) => ({
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: spacing.md,
-                                paddingVertical: spacing.md,
-                                paddingHorizontal: spacing.lg,
-                                backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
-                              })}
-                            >
-                              <Ionicons name="folder" size={20} color={colors.accent} />
-                              <View style={{ flex: 1 }}>
-                                <Text
-                                  numberOfLines={1}
-                                  ellipsizeMode="middle"
-                                  style={{ color: colors.text, fontSize: fontSize.md, fontWeight: '500' }}
-                                >
-                                  {dir.name}
-                                </Text>
-                                <Caption>
-                                  파일 {dir.fileCount}개 · {formatBytes(dir.totalSize)}
-                                </Caption>
-                              </View>
-                              {newPaths.size > 0 && folderHasNew(dir.path, newPaths) ? <Badge label="새로 옴" tone="accent" /> : null}
-                              {busyPath === dir.path ? (
-                                <ActivityIndicator size="small" color={colors.textMuted} />
-                              ) : (
-                                <IconButton
-                                  icon="download-outline"
-                                  label={`${dir.name} 폴더를 zip 으로 받기`}
-                                  onPress={() => void download(dir.path, `${dir.name}.zip`, true)}
-                                />
-                              )}
-                              <IconButton
-                                icon="ellipsis-horizontal"
-                                label={`${dir.name} 폴더 더보기`}
-                                expanded={menuPath === dir.path}
-                                onPress={() => toggleMenu(dir.path)}
-                              />
-                              <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
-                            </Pressable>
-                          )}
-                          {menuPath === dir.path && editing?.path !== dir.path ? (
-                            <RowMenu>
-                              <Button
-                                label="경로 복사"
-                                accessibilityLabel={`${dir.name} 폴더 경로 복사`}
-                                icon="copy-outline"
-                                variant="secondary"
-                                compact
-                                onPress={fromMenu(() => void copyPath(dir.path))}
-                              />
-                              {canEdit ? (
-                                <>
-                              <Button
-                                label="이름 변경"
-                                accessibilityLabel={`${dir.name} 폴더 이름 변경`}
-                                icon="create-outline"
-                                variant="secondary"
-                                compact
-                                onPress={fromMenu(() => startRename(dir.path, true))}
-                              />
-                              <Button
-                                label="삭제"
-                                accessibilityLabel={`${dir.name} 폴더 삭제`}
-                                icon="trash-outline"
-                                variant="danger"
-                                compact
-                                onPress={fromMenu(() => void remove(dir.path, true))}
-                              />
-                                </>
-                              ) : null}
-                            </RowMenu>
-                          ) : null}
-                        </View>
-                      ))}
+                          </View>
+                        ) : (
+                          <DirRow
+                            key={dir.path}
+                            dir={dir}
+                            divider={index > 0}
+                            isNew={newPaths.size > 0 && folderHasNew(dir.path, newPaths)}
+                            busy={busyPath === dir.path}
+                            menuOpen={menuPath === dir.path}
+                            canEdit={canEdit}
+                            onAction={onDirAction}
+                          />
+                        ),
+                      )}
 
-                      {files.map((file, index) => (
-                        <View key={file.path}>
-                          {index > 0 || dirs.length > 0 ? <Divider /> : null}
-                          {editing?.path === file.path ? (
-                            <RenameRow
-                              icon={iconForMime(file.mimeType)}
-                              value={editing.value}
-                              busy={renaming}
-                              hint="전체 경로입니다. 앞의 폴더 부분을 지우면 맨 위로 옮겨집니다."
-                              onChange={(value) => setEditing({ ...editing, value })}
-                              onConfirm={() => void confirmRename()}
-                              onCancel={() => setEditing(null)}
-                            />
-                          ) : selecting ? (
-                            <Pressable
-                              onPress={() => toggleSelected(file.path)}
-                              accessibilityRole="checkbox"
-                              aria-checked={selected.has(file.path)}
-                              accessibilityLabel={`${file.name} 고르기`}
-                              style={({ pressed }) => ({
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: spacing.md,
-                                paddingVertical: spacing.md,
-                                paddingHorizontal: spacing.lg,
-                                backgroundColor: selected.has(file.path) ? colors.accentSoft : pressed ? colors.surfaceAlt : 'transparent',
-                              })}
-                            >
-                              <Ionicons
-                                name={selected.has(file.path) ? 'checkbox' : 'square-outline'}
-                                size={20}
-                                color={selected.has(file.path) ? colors.accent : colors.textMuted}
+                      {files.map((file, index) => {
+                        const divider = index > 0 || dirs.length > 0;
+                        if (editing?.path === file.path) {
+                          return (
+                            <View key={file.path}>
+                              {divider ? <Divider /> : null}
+                              <RenameRow
+                                icon={iconForMime(file.mimeType)}
+                                value={editing.value}
+                                busy={renaming}
+                                hint="전체 경로입니다. 앞의 폴더 부분을 지우면 맨 위로 옮겨집니다."
+                                onChange={(value) => setEditing({ ...editing, value })}
+                                onConfirm={() => void confirmRename()}
+                                onCancel={() => setEditing(null)}
                               />
-                              <View style={{ flex: 1 }}>
-                                <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: colors.text, fontSize: fontSize.md }}>
-                                  {file.name}
-                                </Text>
-                                <Caption>
-                                  {formatBytes(file.size)} · {formatRelativeTime(file.updatedAt)}
-                                </Caption>
-                              </View>
-                              {newPaths.has(file.path) ? <Badge label="새로 옴" tone="accent" /> : null}
-                            </Pressable>
-                          ) : (
-                            <Pressable
-                              onPress={() => openFile(file)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${file.name} ${previewKind(file) ? '미리 보기' : '내려받기'}`}
-                              style={({ pressed }) => ({
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: spacing.md,
-                                paddingVertical: spacing.md,
-                                paddingHorizontal: spacing.lg,
-                                backgroundColor: pressed
-                                  ? colors.surfaceAlt
-                                  : highlight === file.path
-                                    ? colors.accentSoft
-                                    : 'transparent',
-                              })}
-                              // 찾기 결과에서 「있는 폴더 열기」로 왔으면 그 줄을 잠시 칠하고 화면 안으로(웹).
-                              ref={highlight === file.path ? scrollIntoViewOnWeb : undefined}
-                            >
-                              <Ionicons
-                                name={iconForMime(file.mimeType)}
-                                size={20}
-                                color={colors.textMuted}
-                              />
-                              <View style={{ flex: 1 }}>
-                                <Text
-                                  numberOfLines={1}
-                                  ellipsizeMode="middle"
-                                  style={{ color: colors.text, fontSize: fontSize.md }}
-                                >
-                                  {file.name}
-                                </Text>
-                                <Caption>
-                                  {formatBytes(file.size)} · {formatRelativeTime(file.updatedAt)}
-                                </Caption>
-                              </View>
-                              {newPaths.has(file.path) ? <Badge label="새로 옴" tone="accent" /> : null}
-                              {busyPath === file.path ? (
-                                <ActivityIndicator size="small" color={colors.textMuted} />
-                              ) : (
-                                <>
-                                  <IconButton
-                                    icon="download-outline"
-                                    label={`${file.name} 내려받기`}
-                                    onPress={() => void download(file.path, file.name)}
-                                  />
-                                  <IconButton
-                                    icon="ellipsis-horizontal"
-                                    label={`${file.name} 더보기`}
-                                    expanded={menuPath === file.path}
-                                    onPress={() => toggleMenu(file.path)}
-                                  />
-                                </>
-                              )}
-                            </Pressable>
-                          )}
-                          {menuPath === file.path && editing?.path !== file.path && !selecting ? (
-                            <RowMenu>
-                              <Button
-                                label="경로 복사"
-                                accessibilityLabel={`${file.name} 경로 복사`}
-                                icon="copy-outline"
-                                variant="secondary"
-                                compact
-                                onPress={fromMenu(() => void copyPath(file.path))}
-                              />
-                              {!snapshotId ? (
-                                <Button
-                                  label="버전"
-                                  accessibilityLabel={`${file.name} 버전`}
-                                  icon="time-outline"
-                                  variant="secondary"
-                                  compact
-                                  onPress={fromMenu(() => openVersions(file.path))}
-                                />
-                              ) : null}
-                              {canEdit ? (
-                                <>
-                                  <Button
-                                    label="이름 변경"
-                                    accessibilityLabel={`${file.name} 이름 변경`}
-                                    icon="create-outline"
-                                    variant="secondary"
-                                    compact
-                                    onPress={fromMenu(() => startRename(file.path, false))}
-                                  />
-                                  <Button
-                                    label="삭제"
-                                    accessibilityLabel={`${file.name} 삭제`}
-                                    icon="trash-outline"
-                                    variant="danger"
-                                    compact
-                                    onPress={fromMenu(() => void remove(file.path, false))}
-                                  />
-                                </>
-                              ) : null}
-                            </RowMenu>
-                          ) : null}
-                        </View>
-                      ))}
+                            </View>
+                          );
+                        }
+                        return selecting ? (
+                          <PickRow
+                            key={file.path}
+                            file={file}
+                            divider={divider}
+                            isNew={newPaths.has(file.path)}
+                            checked={selected.has(file.path)}
+                            onAction={onFileAction}
+                          />
+                        ) : (
+                          <FileRow
+                            key={file.path}
+                            file={file}
+                            divider={divider}
+                            isNew={newPaths.has(file.path)}
+                            busy={busyPath === file.path}
+                            menuOpen={menuPath === file.path}
+                            highlighted={highlight === file.path}
+                            canEdit={canEdit}
+                            hasVersions={!snapshotId}
+                            onAction={onFileAction}
+                          />
+                        );
+                      })}
                     </>
                   )}
                 </Card>
@@ -1573,10 +1416,6 @@ function RenameRow({
 }
 
 /**
- * ⋯ 로 펼친 행 동작. 좁은 폰에서 아이콘 넷이 이름을 가려, 행에는 받기와 ⋯ 만 두고 나머지는 여기 글자로 보인다.
- * 왼쪽은 행의 이름 줄에 맞춘다(행 여백 + 아이콘 20 + 간격).
- */
-/**
  * 파일을 창 위로 끄는 동안만 보이는 "여기에 놓으세요" 표시. 화면 전체를 덮지만 포인터를 받지 않아(놓기는 window 가 받는다)
  * 아래 화면을 가리지 않고, 장식이라 스크린리더에서는 숨긴다 — 끌어다 놓기는 「파일 올리기」 버튼의 다른 길일 뿐이다.
  */
@@ -1611,18 +1450,6 @@ function DropHint({ target }: { target: string }) {
         <Caption>{target ? `'${target}' 폴더에 올립니다.` : '저장소 맨 위에 올립니다.'}</Caption>
       </View>
     </View>
-  );
-}
-
-function RowMenu({ children }: { children: ReactNode }) {
-  return (
-    <Row
-      gap={spacing.sm}
-      wrap
-      style={{ paddingLeft: spacing.lg + 20 + spacing.md, paddingRight: spacing.lg, paddingBottom: spacing.md }}
-    >
-      {children}
-    </Row>
   );
 }
 
@@ -1684,13 +1511,4 @@ function describeSnapshot(id: string, message?: string, at?: string): string {
     return `${message || '변경'} · ${formatRelativeTime(createdAt)}`;
   }
   return `스냅샷 ${id.slice(0, 8)}`;
-}
-
-function iconForMime(mimeType: string): 'image-outline' | 'musical-notes-outline' | 'videocam-outline' | 'document-text-outline' | 'archive-outline' | 'document-outline' {
-  if (mimeType.startsWith('image/')) return 'image-outline';
-  if (mimeType.startsWith('audio/')) return 'musical-notes-outline';
-  if (mimeType.startsWith('video/')) return 'videocam-outline';
-  if (mimeType.startsWith('text/') || mimeType === 'application/json') return 'document-text-outline';
-  if (mimeType === 'application/zip' || mimeType === 'application/gzip') return 'archive-outline';
-  return 'document-outline';
 }

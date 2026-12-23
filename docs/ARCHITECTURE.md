@@ -320,6 +320,7 @@ app/
    │  ├─ share-intent.ts      공유로 들어온 화면 인자(items JSON·text) 읽기 — content:// 만, 이름 정리·겹침 번호 ← share
    │  └─ server-url.ts        일부만 적은 서버 주소(192.168.0.10, 이름만)를 확인해 볼 후보로(serverUrlCandidates), 앞에서부터 처음 닿은 후보 고르기(firstReachable) ← state/servers
    ├─ components/             공용 UI + 저장소 탭 네비게이션 + 제안 상태 배지
+   │  ├─ FileRows.tsx         파일 화면의 줄(폴더·파일·고르기)과 ⋯ 메뉴 — 누르는 자리와 오른쪽 버튼을 나란히(버튼 안의 버튼이 없게)
    │  ├─ RecoveryCodesCard.tsx 내 정보의 복구 코드 — 남은 수, 비밀번호 확인 후 새로 만들기, 원문은 한 번만
    │  ├─ AccountNoticeCard.tsx 저장소 목록 맨 위 계정 안내(찾은 아이디·남은 코드, 가입 직후 복구 코드 권유)
    │  ├─ InviteSummary.tsx    초대 미리보기(어떤 저장소·권한) — 참여·로그인·가입 화면이 같이 씀, 로그인 전 미리보기 훅
