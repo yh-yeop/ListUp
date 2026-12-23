@@ -426,14 +426,14 @@ mcp/
 ├─ src/main.ts         env 읽기 → /api/health 로 apiVersion·apiLevel 확인 → 로그인 확인 → stdio 연결. 사람에게 남기는 말은 stderr
 ├─ src/config.ts       LISTUP_URL · LISTUP_TOKEN 또는 LISTUP_USERNAME/LISTUP_PASSWORD, 붙을 수 있는 서버인지(checkServer)
 ├─ src/client.ts       HTTP 클라이언트 — 토큰을 붙이고 401 이면 비밀번호로 한 번 다시 로그인, 나눠 올리기(/uploads)
-├─ src/tools.ts        도구 등록 — 읽기(readOnlyHint)·내려받기·변경 제안·의견. 서버 오류 문장을 도구 오류로 그대로
+├─ src/tools.ts        도구 등록 — 읽기(readOnlyHint)·내려받기·변경 제안·의견·직접 편집·제안 처리(destructiveHint). 서버 오류 문장을 도구 오류로 그대로
 ├─ src/local.ts        이 PC 의 파일 — 절대 경로만, overwrite 없이는 덮지 않음, 임시 파일에 받아 이름 바꾸기
 └─ test/mcp.test.ts    createHarness 서버를 포트로 열고 InMemoryTransport 로 도구를 하나씩, bin 은 stdio 로
 ```
 
 - **권한은 계정의 역할로** — MCP 서버는 역할을 미리 막지 않습니다. AI 전용 계정을 열람자로 초대하면 읽기·제안·의견만
   되고, 그 밖의 것은 서버가 403/404 로 거절합니다(보안 검증에서 서버 쪽 판정 확인, TODO 완료 절 *v1.8.0*).
-  1차 도구는 열람자가 쓸 수 있는 것뿐이고, 편집·병합·관리 도구는 2차입니다.
+  편집(커밋·이동·삭제)과 반영은 편집자, 닫기는 작성자나 편집자가 할 수 있고, 관리 도구는 아직 없습니다.
 - **zod 는 SDK 와 같은 인스턴스** — `@modelcontextprotocol/sdk` 는 루트에 깔린 zod 로 스키마를 JSON Schema 로 바꿉니다.
   `mcp` 가 다른 버전의 zod 를 따로 가지면 인자 검증은 되지만 설명·최소/최대 같은 제약이 `tools/list` 에서 빠져, AI 가
   인자 설명을 못 봅니다. 그래서 `mcp/package.json` 의 zod 는 루트 버전에 맞추고(`zod/v4` 로 가져온다), 테스트가 설명이
@@ -442,6 +442,11 @@ mcp/
   Content-Type 은 확장자 화이트리스트라 형식 대신 내용(UTF-8 로 풀리는지, NUL 이 없는지)으로 텍스트를 가립니다.
 - **변경 제안** — 각 변경은 글·이 PC 파일·이력의 `blobHash`·삭제 중 하나이고, 모두 검사한 뒤에야 올리기 시작합니다
   (잘못된 항목 때문에 하루 제안용 업로드 한도만 쓰지 않게). 올리다 실패하면 그 세션을 취소합니다.
+- **직접 편집** — `commit_changes` 는 변경 제안과 같은 길로 내용을 올린 뒤 `files/commit` 으로 스냅샷 하나를 만듭니다.
+  `expectBlobHash` 는 서버의 `expect` 이고, 이를 조용히 무시하는 수준 7 미만 서버에는 보내지 않고 오류로 알립니다.
+  `delete_path` 는 서버가 파일과 폴더를 가리지 않고 지우므로 폴더인지 먼저 보고 `recursive` 를 요구합니다. `move_path` 는
+  폴더 안의 새 경로를 미리 만들어 보고, 함께 옮길 파일끼리 자리가 겹치거나(1.12.0 까지의 서버는 한쪽을 덮어씀) 경로
+  한도를 넘으면 보내지 않습니다.
 ---
 
 ## 남은 일

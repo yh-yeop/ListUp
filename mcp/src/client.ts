@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import {
   UPLOAD_CHUNK_BYTES,
+  type CommitResult,
   type DownloadLink,
   type FileVersion,
   type HealthResponse,
@@ -298,6 +299,35 @@ export class ListUpClient {
   /** 의견을 달고, 그 제안의 의견 전체를 돌려받는다. */
   async addComment(proposalId: string, body: string): Promise<Comment[]> {
     return (await this.json<{ comments: Comment[] }>('POST', `/proposals/${enc(proposalId)}/comments`, { body })).comments;
+  }
+
+  mergeProposal(proposalId: string): Promise<{ proposal: ProposalDetail; snapshotId: string }> {
+    return this.json('POST', `/proposals/${enc(proposalId)}/merge`);
+  }
+
+  async closeProposal(proposalId: string, reason?: string): Promise<ProposalDetail> {
+    return (await this.json<{ proposal: ProposalDetail }>('POST', `/proposals/${enc(proposalId)}/close`, { reason })).proposal;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 직접 편집 (편집자 이상)
+  // ---------------------------------------------------------------------------
+
+  /** 여러 파일을 스냅샷 하나로. `expect` 는 수준 7 미만 서버가 조용히 무시하므로 부르는 쪽이 수준을 본다. */
+  commitFiles(
+    repoId: string,
+    input: { message?: string; changes: { path: string; blobHash: string | null; expect?: string | null }[] },
+  ): Promise<CommitResult> {
+    return this.json('POST', `/repos/${enc(repoId)}/files/commit`, input);
+  }
+
+  moveFiles(repoId: string, from: string, to: string): Promise<{ moved: number; snapshotId: string }> {
+    return this.json('POST', `/repos/${enc(repoId)}/files/move`, { from, to });
+  }
+
+  /** 파일 하나 또는 폴더 아래 전부를 지운다. */
+  deleteFiles(repoId: string, path: string): Promise<{ removed: string[]; snapshotId: string }> {
+    return this.json('DELETE', `/repos/${enc(repoId)}/files${query({ path })}`);
   }
 }
 

@@ -1,4 +1,4 @@
-import { after, before, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +32,8 @@ const READ_TOOLS = [
   'list_my_proposals',
 ];
 const WRITE_TOOLS = ['download_file', 'download_folder', 'propose_changes', 'add_comment'];
+/** 저장소를 직접 바꾸거나 제안을 처리하는 도구 — 클라이언트가 확인을 묻게 destructiveHint 가 있어야 한다. */
+const EDIT_TOOLS = ['commit_changes', 'move_path', 'delete_path', 'merge_proposal', 'close_proposal'];
 
 let h: Harness;
 let baseUrl: string;
@@ -136,9 +138,10 @@ describe('도구 목록', () => {
   test('읽기 도구에는 readOnlyHint, 설명·제약이 JSON Schema 로 옮겨진다', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...WRITE_TOOLS].sort());
+    assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...WRITE_TOOLS, ...EDIT_TOOLS].sort());
     for (const tool of tools) {
       assert.equal(tool.annotations?.readOnlyHint, READ_TOOLS.includes(tool.name), tool.name);
+      if (EDIT_TOOLS.includes(tool.name)) assert.equal(tool.annotations?.destructiveHint, true, tool.name);
     }
     // zod 인스턴스가 SDK 와 다르면 검증은 되는데 이것들이 빠진다(mcp/package.json 의 zod 를 루트와 맞출 것).
     const listFiles = tools.find((t) => t.name === 'list_files')!;
@@ -409,6 +412,217 @@ describe('열람자 계정으로', () => {
       assert.equal(fs.existsSync(missing), false);
       assert.deepEqual(fs.readdirSync(path.join(tmp, 'zip')), ['여행.zip']);
     });
+  });
+});
+
+describe('편집자 계정으로', () => {
+  let editor: Session;
+  let work: string;
+
+  const asEditor = (health?: Partial<HealthResponse>) =>
+    connect({ credentials: { username: editor.email, password: 'password1234' } }, health);
+  const put = async (name: string, content: string) =>
+    assert.equal((await uploadFile(h.app, owner, work, name, content)).statusCode, 201);
+  /** 저장소의 지금 내용 — 경로 → 글. */
+  async function contents(): Promise<Record<string, string>> {
+    const get = (url: string) => h.app.inject({ method: 'GET', url: `/api/repos/${work}/${url}`, headers: auth(owner) });
+    const { tree } = (await get('files?recursive=1')).json() as { tree: { files: { path: string }[] } };
+    const entries: [string, string][] = [];
+    for (const { path: p } of tree.files) entries.push([p, (await get(`raw?path=${encodeURIComponent(p)}`)).body]);
+    return Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1)));
+  }
+  const hashOf = async (client: Client, name: string): Promise<string> =>
+    (await ok(client, 'find_files', { repoId: work, query: name })).files[0].blobHash;
+
+  before(async () => {
+    editor = await signup(h.app, 'AI 편집자');
+  });
+
+  // 사례마다 새 저장소 — 파일을 옮기고 지우므로 서로 건드리지 않게.
+  beforeEach(async () => {
+    work = await createRepo(h.app, owner, '작업실');
+    for (const [who, role] of [[editor, 'editor'], [viewer, 'viewer']] as const) {
+      const invite = await createInvite(h.app, owner, work, { role });
+      assert.equal((await join(h.app, who, invite.code)).statusCode, 200);
+    }
+  });
+
+  test('commit_changes — 글·이 컴퓨터 파일·되돌리기·삭제를 스냅샷 하나로', async () => {
+    await put('메모.md', '첫 글');
+    await put('메모.md', '둘째 글');
+    await put('버릴 것.txt', '버려');
+    const client = await asEditor();
+    const { versions } = await ok(client, 'list_file_versions', { repoId: work, path: '메모.md' });
+    const local = path.join(tmp, 'commit.txt');
+    fs.writeFileSync(local, '이 PC 의 글');
+
+    const before = (await ok(client, 'list_history', { repoId: work })).snapshots.length;
+    const result = await ok(client, 'commit_changes', {
+      repoId: work,
+      message: 'AI 정리',
+      changes: [
+        { path: '새 글.md', content: '안녕' },
+        { path: '자료/올린 것.txt', localPath: local },
+        { path: '메모.md', blobHash: versions[1].blobHash },
+        { path: '버릴 것.txt', delete: true },
+      ],
+    });
+    assert.deepEqual([result.added, result.updated, result.deleted, result.unchanged], [2, 1, 1, false]);
+    assert.deepEqual(await contents(), { '메모.md': '첫 글', '새 글.md': '안녕', '자료/올린 것.txt': '이 PC 의 글' });
+    const { snapshots } = await ok(client, 'list_history', { repoId: work });
+    assert.equal(snapshots.length, before + 1);
+    assert.equal(snapshots[0].message, 'AI 정리');
+    assert.equal(snapshots[0].author.displayName, 'AI 편집자');
+
+    // 같은 내용이면 스냅샷을 만들지 않는다. 잘못된 항목·없는 파일 지우기는 아무것도 반영하지 않는다.
+    assert.equal((await ok(client, 'commit_changes', { repoId: work, changes: [{ path: '새 글.md', content: '안녕' }] })).unchanged, true);
+    await fails(client, 'commit_changes', { repoId: work, changes: [{ path: 'a', content: 'a', delete: true }] }, /하나만/);
+    await fails(
+      client,
+      'commit_changes',
+      { repoId: work, changes: [{ path: 'a.txt', content: 'a' }, { path: '없음.txt', delete: true }] },
+      /없는 파일은 지울 수 없습니다.*HTTP 400/,
+    );
+    assert.equal(Object.keys(await contents()).length, 3);
+  });
+
+  test('commit_changes — expectBlobHash 가 어긋나면 남의 새 내용을 덮지 않고 경로를 알린다', async () => {
+    await put('메모.md', '내가 본 글');
+    const client = await asEditor();
+    const seen = await hashOf(client, '메모.md');
+    await put('메모.md', '그 사이 고친 글');
+
+    const change = { path: '메모.md', content: 'AI 가 고친 글', expectBlobHash: seen };
+    await fails(client, 'commit_changes', { repoId: work, changes: [change] }, /HTTP 409[^]*그 사이 바뀐 경로: 메모\.md/);
+    // null 은 "아직 없는 파일" — 있으면 덮지 않는다.
+    await fails(client, 'commit_changes', { repoId: work, changes: [{ ...change, expectBlobHash: null }] }, /HTTP 409/);
+    assert.deepEqual(await contents(), { '메모.md': '그 사이 고친 글' });
+
+    const now = await hashOf(client, '메모.md');
+    const changes = [{ ...change, expectBlobHash: now }, { path: '새것.md', content: '새 글', expectBlobHash: null }];
+    assert.equal((await ok(client, 'commit_changes', { repoId: work, changes })).updated, 1);
+    assert.deepEqual(await contents(), { '메모.md': 'AI 가 고친 글', '새것.md': '새 글' });
+
+    // 확인을 모르는 서버(수준 7 미만)는 조용히 무시하므로 보내지 않고 알린다.
+    await fails(await asEditor({ apiLevel: 6 }), 'commit_changes', { repoId: work, changes: [change] }, /1\.11\.0 이상/);
+  });
+
+  test('move_path — 이름 바꾸기·폴더 합치기, 있는 파일은 덮지 않는다', async () => {
+    await put('a.txt', 'A');
+    await put('b.txt', 'B');
+    await put('묶음/속/c.txt', 'C');
+    await put('모음/d.txt', 'D');
+    const client = await asEditor();
+
+    const renamed = await ok(client, 'move_path', { repoId: work, from: 'a.txt', to: '글/에이.txt' });
+    assert.equal(renamed.moved, 1);
+    assert.equal((await ok(client, 'move_path', { repoId: work, from: '묶음', to: '모음' })).moved, 1);
+    const after = { 'b.txt': 'B', '글/에이.txt': 'A', '모음/d.txt': 'D', '모음/속/c.txt': 'C' };
+    assert.deepEqual(await contents(), after);
+
+    await fails(client, 'move_path', { repoId: work, from: 'b.txt', to: '글/에이.txt' }, /이미 존재하는 경로입니다: 글\/에이\.txt.*HTTP 409/);
+    await fails(client, 'move_path', { repoId: work, from: 'b.txt', to: '모음' }, /같은 이름의 폴더.*HTTP 409/);
+    await fails(client, 'move_path', { repoId: work, from: '없음.txt', to: 'x.txt' }, /HTTP 404/);
+    await fails(client, 'move_path', { repoId: work, from: 'b.txt', to: '../b.txt' }, /경로가 올바르지 않습니다/);
+    assert.deepEqual(await contents(), after);
+  });
+
+  test('move_path — 함께 옮길 파일끼리 자리가 겹치면 보내지 않고, 두 번에 나누면 된다', async () => {
+    await put('n/n/n/x.txt', '안쪽');
+    await put('n/n/x.txt', '바깥쪽');
+    await put('m/m/y.txt', '겹치지 않음');
+    const client = await asEditor();
+    const untouched = await contents();
+    await fails(client, 'move_path', { repoId: work, from: 'n/n', to: 'n' }, /자리가 겹쳐[^]*n\/n\/x\.txt/);
+    assert.deepEqual(await contents(), untouched);
+
+    // 안내대로 다른 이름을 거치면 둘 다 남는다. 겹치지 않는 한 단계 올리기는 그대로 된다.
+    await ok(client, 'move_path', { repoId: work, from: 'n/n', to: '잠깐' });
+    await ok(client, 'move_path', { repoId: work, from: '잠깐', to: 'n' });
+    await ok(client, 'move_path', { repoId: work, from: 'm/m', to: 'm' });
+    assert.deepEqual(await contents(), { 'm/y.txt': '겹치지 않음', 'n/n/x.txt': '안쪽', 'n/x.txt': '바깥쪽' });
+  });
+
+  test('move_path — 옮긴 뒤 경로가 한도를 넘으면 보내지 않는다', async () => {
+    const deep = ['깊이', ...Array.from({ length: 19 }, (_, i) => `d${i}`), 'x.txt'].join('/');
+    await put(deep, 'x');
+    const client = await asEditor();
+    await fails(client, 'move_path', { repoId: work, from: '깊이', to: 'a/b/c/d/e/깊이' }, /너무 길거나 깊어집니다/);
+    assert.deepEqual(await contents(), { [deep]: 'x' });
+  });
+
+  test('delete_path — 폴더는 recursive 일 때만, 지운 것은 휴지통에서 되살린다', async () => {
+    await put('폴더/a.txt', 'A');
+    await put('폴더/속/b.txt', 'B');
+    await put('c.txt', 'C');
+    const client = await asEditor();
+    await fails(client, 'delete_path', { repoId: work, path: '폴더' }, /폴더입니다[^]*recursive: true/);
+    assert.equal(Object.keys(await contents()).length, 3);
+
+    const one = await ok(client, 'delete_path', { repoId: work, path: 'c.txt' });
+    assert.deepEqual([one.deleted, one.paths, one.truncated], [1, ['c.txt'], false]);
+    const all = await ok(client, 'delete_path', { repoId: work, path: '폴더/', recursive: true });
+    assert.deepEqual([all.deleted, all.paths.sort()], [2, ['폴더/a.txt', '폴더/속/b.txt']]);
+    assert.deepEqual(await contents(), {});
+    await fails(client, 'delete_path', { repoId: work, path: 'c.txt' }, /HTTP 404/);
+
+    const { entries } = await ok(client, 'list_trash', { repoId: work });
+    const { path: p, blobHash } = entries.find((e: { path: string }) => e.path === '폴더/속/b.txt');
+    await ok(client, 'commit_changes', { repoId: work, changes: [{ path: p, blobHash }] });
+    assert.deepEqual(await contents(), { '폴더/속/b.txt': 'B' });
+  });
+
+  test('merge_proposal — 열람자의 제안을 반영하고, 충돌이면 경로를 알리고 그대로 둔다', async () => {
+    await put('메모.md', '원본');
+    await put('목록.md', '원본');
+    const reader = await connect();
+    const propose = async (name: string) =>
+      (await ok(reader, 'propose_changes', { repoId: work, title: `${name} 고치기`, changes: [{ path: name, content: '제안' }] })).proposal.id;
+    const good = await propose('메모.md');
+    const stale = await propose('목록.md');
+    await put('목록.md', '그 사이 고침');
+    const client = await asEditor();
+
+    const merged = await ok(client, 'merge_proposal', { proposalId: good });
+    assert.equal(merged.proposal.status, 'merged');
+    assert.match(merged.snapshotId, /./);
+    await fails(client, 'merge_proposal', { proposalId: good }, /이미 처리된 제안.*HTTP 409/);
+    await fails(client, 'merge_proposal', { proposalId: stale }, /HTTP 409[^]*충돌 경로: 목록\.md/);
+    assert.deepEqual(await contents(), { '메모.md': '제안', '목록.md': '그 사이 고침' });
+    assert.equal((await ok(client, 'get_proposal', { proposalId: stale })).proposal.status, 'open');
+  });
+
+  test('close_proposal — 이유가 의견으로 남고, 저장소는 그대로다', async () => {
+    const reader = await connect();
+    const { proposal } = await ok(reader, 'propose_changes', { repoId: work, title: '넣기', changes: [{ path: 'a.txt', content: 'A' }] });
+    const old = await asEditor({ apiLevel: 4 });
+    await fails(old, 'close_proposal', { proposalId: proposal.id, reason: '겹쳐요' }, /1\.8\.0 이상/);
+
+    const client = await asEditor();
+    const closed = await ok(client, 'close_proposal', { proposalId: proposal.id, reason: '다른 제안과 겹쳐요' });
+    assert.equal(closed.proposal.status, 'closed');
+    // 이미 닫힌 제안은 그대로 — 이유도 더 남지 않는다.
+    await ok(client, 'close_proposal', { proposalId: proposal.id, reason: '한 번 더' });
+    const detail = (await ok(client, 'get_proposal', { proposalId: proposal.id })).proposal;
+    assert.deepEqual(detail.comments.map((c: { body: string }) => c.body), ['다른 제안과 겹쳐요']);
+    assert.deepEqual(await contents(), {});
+    await fails(client, 'merge_proposal', { proposalId: proposal.id }, /HTTP 409/);
+  });
+
+  test('열람자는 서버가 막고, 편집 도구만 제안하라고 안내한다', async () => {
+    await put('a.txt', 'A');
+    const { proposal } = await ok(await asEditor(), 'propose_changes', { repoId: work, title: '고치기', changes: [{ path: 'a.txt', content: 'B' }] });
+    const client = await connect();
+    const hint = /HTTP 403[^]*propose_changes 로 제안하세요/;
+    await fails(client, 'commit_changes', { repoId: work, changes: [{ path: 'a.txt', content: 'C' }] }, hint);
+    await fails(client, 'move_path', { repoId: work, from: 'a.txt', to: 'b.txt' }, hint);
+    await fails(client, 'delete_path', { repoId: work, path: 'a.txt' }, hint);
+    for (const name of ['merge_proposal', 'close_proposal']) {
+      const result = await call(client, name, { proposalId: proposal.id });
+      assert.match(text(result), /HTTP 403/);
+      assert.doesNotMatch(text(result), /propose_changes/);
+    }
+    assert.deepEqual(await contents(), { 'a.txt': 'A' });
   });
 });
 
