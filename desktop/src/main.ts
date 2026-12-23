@@ -25,8 +25,9 @@ import type { DesktopUpdateState, HostSettingsPatch, HostStatus } from '@listup/
 import { allowRoot, readChunk, saveUrl, scanFolder } from './folders.ts';
 import { credentialsAvailable, getCredential, removeCredential, setCredential } from './credentials.ts';
 import { Host, serverLogFile } from './host.ts';
+import { startupPlan } from './host-policy.ts';
 import { IPC } from './protocol.ts';
-import { readSettings, writeSettings } from './settings.ts';
+import { readSettings, settingsForDisplay, settingsNotice, writeSettings, type Settings } from './settings.ts';
 import { registerTelemetryIpc } from './telemetry.ts';
 import { inspectTools } from './tunnel.ts';
 import { Updater } from './updater.ts';
@@ -104,6 +105,22 @@ function isDownloadLink(url: string): boolean {
   }
 }
 
+/** 안 적혀도 하던 일을 막지 않을 것(안내를 보였는지 따위)을 적는다. */
+function rememberSettings(patch: Partial<Settings>): void {
+  try {
+    writeSettings(patch);
+  } catch (err) {
+    console.warn(err instanceof Error ? err.message : err);
+  }
+}
+
+function notify(title: string, body: string): void {
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title, body, icon: paths.icon });
+  notice.on('click', () => showWindow());
+  notice.show();
+}
+
 function createWindow(initialUrl: string | null): BrowserWindow {
   const window = new BrowserWindow({
     width: 1100,
@@ -143,14 +160,13 @@ function createWindow(initialUrl: string | null): BrowserWindow {
     // 서버가 돌고 있으면 창만 숨긴다 — 들어와 있는 사람들이 끊기지 않게.
     event.preventDefault();
     window.hide();
-    const settings = readSettings();
-    if (!settings.trayNoticeShown && Notification.isSupported()) {
+    if (!settingsForDisplay().trayNoticeShown && Notification.isSupported()) {
       new Notification({
         title: 'ListUp 서버는 계속 실행 중입니다',
         body: '작업 표시줄 오른쪽 트레이의 ListUp 아이콘에서 열거나 끝낼 수 있습니다.',
         icon: paths.icon,
       }).show();
-      writeSettings({ trayNoticeShown: true });
+      rememberSettings({ trayNoticeShown: true });
     }
   });
   window.on('closed', () => {
@@ -212,12 +228,12 @@ async function installUpdate(): Promise<void> {
     quitting = false;
     return;
   }
-  if (host.running) writeSettings({ resumeServerAfterUpdate: true });
+  if (host.running) rememberSettings({ resumeServerAfterUpdate: true });
   await host.stop({ force: choice === 'now' });
   if (!updater.install()) {
     // 설치를 시작하지 못했다 — 앱은 그대로 둔다.
     quitting = false;
-    writeSettings({ resumeServerAfterUpdate: false });
+    rememberSettings({ resumeServerAfterUpdate: false });
   }
 }
 
@@ -265,11 +281,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.hostStatus, () => host.status());
   ipcMain.handle(IPC.hostStart, () => host.start());
   ipcMain.handle(IPC.hostStop, () => host.stop());
-  ipcMain.handle(IPC.hostUpdate, (_e, patch: HostSettingsPatch) => {
+  ipcMain.handle(IPC.hostUpdate, async (_e, patch: HostSettingsPatch) => {
+    const status = await host.update(patch);
     if (patch.openAtLogin !== undefined && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: patch.openAtLogin, args: ['--hidden'] });
     }
-    return host.update(patch);
+    return status;
   });
   ipcMain.handle(IPC.hostTools, () => inspectTools());
   ipcMain.handle(IPC.hostResetCode, (_e, email: string) => host.issueResetCode(email));
@@ -364,11 +381,20 @@ void app.whenReady().then(() => {
   });
   updater.start();
 
-  const settings = readSettings();
   const hidden = process.argv.includes('--hidden');
-  // 업데이트를 설치하느라 껐다 켜졌다 — 그때 켜져 있던 서버를 다시 켠다.
-  const resume = settings.resumeServerAfterUpdate;
-  if (resume) writeSettings({ resumeServerAfterUpdate: false });
-  if (settings.autoStart || hidden || resume) void host.start();
+  let settings: Settings | null = null;
+  let problem: string | null = null;
+  try {
+    settings = readSettings();
+    problem = settingsNotice();
+  } catch (err) {
+    problem = err instanceof Error ? err.message : String(err);
+  }
+  // 업데이트를 설치하느라 껐다 켜졌으면(resumeServerAfterUpdate) 그때 켜져 있던 서버를 다시 켠다 — 한 번만.
+  const plan = startupPlan({ hidden, settings, problem });
+  if (settings?.resumeServerAfterUpdate) rememberSettings({ resumeServerAfterUpdate: false });
+  if (plan.start) void host.start();
+  // 창이 있으면 이 PC 서버 화면의 안내(settingsNotice)로 보인다.
+  else if (plan.blocked && hidden) notify('ListUp 서버를 켜지 않았습니다', plan.blocked);
   if (!hidden) showWindow(appUrlFromDeepLink(process.argv));
 });

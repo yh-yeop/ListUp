@@ -1,8 +1,7 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import type { HostTunnelMode } from '@listup/shared';
-import { atomicWrite, quarantine } from './atomic-write.ts';
+import { atomicWrite, quarantine, readJsonObject } from './atomic-write.ts';
 
 /** PC 앱 설정. 앱 데이터 폴더의 settings.json 에 둔다. */
 export interface Settings {
@@ -45,28 +44,27 @@ export function cleanServerName(value: unknown): string | null {
 const file = () => path.join(app.getPath('userData'), 'settings.json');
 
 let cached: Settings | null = null;
-/** 이번 실행에서 settings.json 을 읽지 못해 기본값으로 시작했다면 그 안내. 이 PC 서버 화면에 보인다. */
+/** 이번 실행에서 settings.json 이 깨져 기본값으로 시작했다면 그 안내. 이 PC 서버 화면에 보인다. */
 let notice: string | null = null;
+/** 지금 settings.json 을 읽지 못하고 있다면 그 이유. 읽히면 사라진다. */
+let unreadable: string | null = null;
 
 export function settingsNotice(): string | null {
-  return notice;
+  return unreadable ?? notice;
 }
 
-export function readSettings(): Settings {
+/** 읽지 못하면 던진다. 기본값으로 대신하면 엉뚱한 데이터 폴더로 서버를 켜거나, 다음 저장이 설정을 통째로 지운다. */
+export function readSettings(options: { retry?: boolean } = {}): Settings {
   if (cached) return cached;
   let raw: Partial<Settings> = {};
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file(), 'utf8')) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('객체가 아닙니다');
-    raw = parsed as Partial<Settings>;
-  } catch (err) {
-    // 없으면 처음 켠 것. 깨졌으면 원본을 옆에 남기고 기본값으로 — 데이터 폴더(dataDir)도 기본값이 되므로 알린다.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      const moved = quarantine(file(), err);
-      notice =
-        '설정 파일(settings.json)이 손상돼 기본값으로 시작했습니다. 데이터 폴더가 맞는지 확인하세요' +
-        (moved ? ` — 원래 파일은 ${moved} 에 있습니다.` : '.');
-    }
+  const read = readJsonObject(file(), options);
+  if (read.kind === 'ok') raw = read.value as Partial<Settings>;
+  if (read.kind === 'corrupt') {
+    // 원본을 옆에 남기고 기본값으로 — 데이터 폴더(dataDir)도 기본값이 되므로 알린다.
+    const moved = quarantine(file(), read.reason);
+    notice =
+      '설정 파일(settings.json)이 손상돼 기본값으로 시작했습니다. 데이터 폴더가 맞는지 확인하세요' +
+      (moved ? ` — 원래 파일은 ${moved} 에 있습니다.` : '.');
   }
   const port = Number.isInteger(raw.port) && raw.port! >= 1 && raw.port! <= 65535 ? raw.port! : DEFAULTS.port;
   const tunnel: HostTunnelMode = raw.tunnel === 'tailscale' || raw.tunnel === 'quick' ? raw.tunnel : 'off';
@@ -81,6 +79,18 @@ export function readSettings(): Settings {
     resumeServerAfterUpdate: raw.resumeServerAfterUpdate === true,
   };
   return cached;
+}
+
+/** 화면에 보이기만 할 설정. 읽지 못하면 기본값을 주고 이유를 settingsNotice 로 알린다 — 저장하거나 서버를 켜는 데는 쓰지 않는다. */
+export function settingsForDisplay(): Settings {
+  try {
+    const settings = readSettings({ retry: false });
+    unreadable = null;
+    return settings;
+  } catch (err) {
+    unreadable = err instanceof Error ? err.message : String(err);
+    return DEFAULTS;
+  }
 }
 
 export function writeSettings(patch: Partial<Settings>): Settings {

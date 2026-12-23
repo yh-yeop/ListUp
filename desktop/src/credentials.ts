@@ -1,7 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
-import { atomicWrite, quarantine } from './atomic-write.ts';
+import { atomicWrite, quarantine, readJsonObject } from './atomic-write.ts';
 
 /**
  * 로그인 정보 저장소 — 앱(`app/src/lib/credentials.ts`)이 서버마다 이메일·비밀번호를 둔다.
@@ -10,16 +9,13 @@ import { atomicWrite, quarantine } from './atomic-write.ts';
 
 const file = () => path.join(app.getPath('userData'), 'credentials.json');
 
+/** 읽지 못하면 던진다 — 빈 목록으로 알고 저장하면 다른 서버의 로그인 정보까지 지워진다. */
 function readAll(): Record<string, string> {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file(), 'utf8')) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('객체가 아닙니다');
-    return parsed as Record<string, string>;
-  } catch (err) {
-    // 깨졌으면 원본을 옆에 남긴다 — 다음 저장이 빈 목록으로 덮어쓰지 않게.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') quarantine(file(), err);
-    return {};
-  }
+  const read = readJsonObject(file());
+  if (read.kind === 'ok') return read.value as Record<string, string>;
+  // 깨졌으면 원본을 옆에 남긴다 — 다음 저장이 빈 목록으로 덮어쓰지 않게.
+  if (read.kind === 'corrupt') quarantine(file(), read.reason);
+  return {};
 }
 
 function writeAll(values: Record<string, string>): void {

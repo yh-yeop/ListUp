@@ -8,7 +8,7 @@ import type { HostSettingsPatch, HostState, HostStatus } from '@listup/shared';
 import { ensureAuthSecret } from '../../server/src/lib/secret.ts';
 import type { BackupResult } from './backup.ts';
 import type { ServerReply, ServerRequest } from './protocol.ts';
-import { cleanServerName, dataDirOf, readSettings, settingsNotice, writeSettings } from './settings.ts';
+import { cleanServerName, dataDirOf, readSettings, settingsForDisplay, settingsNotice, writeSettings, type Settings } from './settings.ts';
 import { Tunnel } from './tunnel.ts';
 
 /** 서버 프로세스를 띄우는 데 필요한 파일 위치. main 이 개발/설치에 맞춰 정한다. */
@@ -129,7 +129,7 @@ export class Host extends EventEmitter {
   }
 
   status(): HostStatus {
-    const settings = readSettings();
+    const settings = settingsForDisplay();
     return {
       state: this.state,
       error: this.error,
@@ -234,10 +234,11 @@ export class Host extends EventEmitter {
     if (this.running) return this.status();
     this.setState('starting');
     void this.refreshAddress();
-    const settings = readSettings();
 
+    let settings: Settings;
     let child: UtilityProcess;
     try {
+      settings = readSettings();
       child = this.fork('serve');
     } catch (err) {
       this.setState('error', err instanceof Error ? err.message : String(err));

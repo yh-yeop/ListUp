@@ -395,6 +395,7 @@ desktop/src/
 ├─ preload.ts       window.listupDesktop (계약: shared 의 DesktopBridge)
 ├─ protocol.ts      IPC 채널 이름(main ↔ 창)과 main ↔ 서버 프로세스 메시지 타입
 ├─ host.ts          이 PC 서버 — utilityProcess 관리, 상태·로그(logs/server.log 에도, 1MB 회전), 재설정 코드·백업 요청
+├─ host-policy.ts   서버를 저절로 켤지의 판단 — 순수 함수 (설정을 못 읽었으면 켜지 않는다)
 ├─ server-entry.ts  utilityProcess 안에서 startServer (server/src/start.ts) + main 의 요청 처리
 ├─ backup.ts        백업 — blob 을 비동기로(크기가 다르면 다시, .part 로 쓴 뒤 이름 바꾸기) DB 사본 앞뒤로 두 번 담고, 빠진 파일을 센다
 ├─ tunnel.ts        공개 주소 — Tailscale Funnel(--bg) / Cloudflare 빠른 터널
@@ -403,7 +404,7 @@ desktop/src/
 ├─ credentials.ts   로그인 정보 — safeStorage(DPAPI)로 암호화
 ├─ telemetry.ts     실행 기록 파일(userData 의 telemetry*.csv·pending — 이름 셋만 허용, 비동기·파일마다 차례로), 종료 직전 동기 저장, 사양·메모리(모든 프로세스 합), 내보내기
 ├─ updater.ts       자동 업데이트(electron-updater) — 받아 두었다가 다시 시작·끝낼 때 설치, sha512 확인
-└─ atomic-write.ts  settings·credentials 저장(임시 파일 → fsync → 이름 바꾸기), 깨진 파일을 .corrupt-<시각> 으로 격리
+└─ atomic-write.ts  settings·credentials 저장(임시 파일 → fsync → 이름 바꾸기), 깨진 파일을 .corrupt-<시각> 으로 격리(읽지 못했을 뿐이면 덮지 않고 오류)
 ```
 
 - **`app://listup`** — 창의 주소가 늘 같아 서버 목록(localStorage)이 남습니다. 보안 컨텍스트가 아니게
