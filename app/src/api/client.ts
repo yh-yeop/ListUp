@@ -253,7 +253,7 @@ const timedOutErrors = new WeakSet<ApiError>();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * 요청을 보낸다. 조회(GET)가 연결 실패나 프록시의 502·503·504 로 실패하면 짧게 기다렸다 두 번까지 다시
+ * 요청을 보낸다. 조회(GET)가 연결 실패나 프록시·터널의 일시 오류(502·503·504·52x)로 실패하면 짧게 기다렸다 두 번까지 다시
  * 보낸다(판정은 lib/pure/request-retry — 바꾸는 요청·호출자가 signal 을 준 요청·시간 초과는 다시 보내지 않는다).
  *
  * 요청 실패(ApiError — 연결 끊김·시간 초과는 0, 그 밖은 HTTP 상태)를 실행 기록의 잡힌 예외로 센다 —

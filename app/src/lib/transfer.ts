@@ -3,6 +3,7 @@ import { ApiError, api, currentApiBaseUrl, type UploadSource } from '../api/clie
 import { desktopBridge } from './desktop';
 import { forgetUpload, rememberUpload, rememberedUpload } from './upload-sessions';
 import type { CommitResult, UploadSession, UploadedBlob } from '@listup/shared';
+import { isConnectionLoss } from './pure/request-retry';
 import type { UploadItem } from './pure/transfer-plan';
 import type { TransferPhase } from './pure/transfer-report';
 import { sessionKey } from './pure/upload-sessions';
@@ -13,7 +14,7 @@ export { remoteFilesOf, splitUnchanged, type RemoteFiles, type UploadItem } from
  * 파일 올리기 — 나눠 올리기 세션으로 조각씩 보낸다(서버 routes/uploads.ts).
  *
  * - 한 요청이 프록시 한도(Cloudflare 100MB)를 넘지 않는다.
- * - 끊기면 5분 동안 서버에 받은 위치를 물어 거기서부터 다시 보낸다. 그래도 안 되면 그만두되 서버의 세션은
+ * - 끊기면(프록시·터널의 502·503·504·52x 포함) 5분 동안 서버에 받은 위치를 물어 거기서부터 다시 보낸다. 그래도 안 되면 그만두되 서버의 세션은
  *   남기고 기기에 기억해 둔다 — 같은 파일을 다시 올리면 받은 데서 이어 간다(lib/upload-sessions.ts, 20시간).
  * - 조각 안에서도 보낸 바이트를 알려 줘 진행률이 부드럽다.
  * - 여러 파일·폴더는 다 올린 뒤 **커밋 하나**로 반영한다 — 파일마다 스냅샷이 생기지 않게.
@@ -149,8 +150,12 @@ class RetryWindow {
   }
 }
 
-/** 연결이 끊긴 것(응답이 없음·타임아웃). */
-const isOffline = (err: unknown) => err instanceof ApiError && err.status === 0;
+/**
+ * 연결이 끊긴 것 — 응답이 없음·타임아웃, 그리고 프록시·터널의 일시 오류(502 따위). 서버를 다시 켜는 몇 초 동안 나는
+ * 502 를 파일의 실패로 보면 남은 파일이 모두 몇 초 만에 실패한다. complete 의 5xx 는 서버가 이미 끝냈을 수도 있지만
+ * 10분 동안 같은 결과를 주므로 다시 불러도 된다.
+ */
+const isOffline = (err: unknown) => err instanceof ApiError && isConnectionLoss(err.status);
 
 /** 서버가 받은 위치를 알려 준 409 — 앞선 응답을 못 받았거나, 조각이 겹쳤거나, 다른 요청을 받는 중. */
 function receivedOf(err: unknown): number | null {

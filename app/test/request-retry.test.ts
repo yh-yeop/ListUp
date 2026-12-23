@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import {
   MAX_REQUEST_RETRIES,
   RETRY_BUDGET_MS,
+  isConnectionLoss,
+  isTransientStatus,
   retryDelayMs,
   shouldRetryRequest,
   type RetryQuestion,
@@ -66,5 +68,23 @@ describe('shouldRetryRequest', () => {
     for (let attempt = 0; attempt < MAX_REQUEST_RETRIES; attempt += 1) total += retryDelayMs(attempt);
     assert.ok(total <= 2000, `${total}ms`);
     assert.ok(retryDelayMs(0) < retryDelayMs(1), '뒤로 갈수록 길게');
+  });
+});
+
+describe('isTransientStatus — 앞단만 답한 오류', () => {
+  it('프록시와 Cloudflare 터널의 일시 오류는 연결이 끊긴 것과 같다', () => {
+    for (const status of [502, 503, 504, 520, 521, 522, 523, 524, 530]) {
+      assert.equal(isTransientStatus(status), true, String(status));
+      assert.equal(isConnectionLoss(status), true, String(status));
+      assert.equal(shouldRetryRequest(failed({ status })), true, `조회 ${status}`);
+    }
+    assert.equal(isConnectionLoss(0), true, '응답 없음');
+  });
+
+  it('서버가 직접 낸 오류와 거절은 아니다', () => {
+    for (const status of [200, 400, 401, 403, 409, 413, 429, 500, 501, 505, 525, 526]) {
+      assert.equal(isTransientStatus(status), false, String(status));
+    }
+    assert.equal(isTransientStatus(0), false);
   });
 });

@@ -293,7 +293,7 @@ app/
    │  ├─ drop-plan.ts         놓인 것 가르기(낱개 파일 / 폴더 하나 / 빈 것 / 섞임), 파일 끌기 판별, 붙여넣은 그림 이름 ← file-drop
    │  ├─ refresh-failure.ts   새로고침이 실패했을 때 받아 둔 목록을 지킬지(연결 문제·5xx 는 지킴, 403·404 는 오류로) ← useAsync
    │  ├─ troubleshoot.ts      닿지 않은 이유·주소 모양(이 기기·공유기 안·빠른 터널·https 의 http)별 확인 목록 ← troubleshoot
-   │  ├─ request-retry.ts     조회(GET) 자동 재시도 판정 — 연결 실패·502/503/504 만, 두 번(400ms·1.2초)까지, 시간 초과·바꾸는 요청은 안 함 ← api/client
+   │  ├─ request-retry.ts     조회(GET) 자동 재시도 판정 — 연결 실패·502/503/504·Cloudflare 52x 만(올리기의 재시도 창도 같은 판정), 두 번(400ms·1.2초)까지, 시간 초과·바꾸는 요청은 안 함 ← api/client
    │  ├─ staged-changes.ts    제안에 담은 변경 합치기 — 같은 경로(normalizePath 기준)를 다시 담으면 그 자리에서 교체, 경로가 같은 줄·이미 담긴 경로 찾기 ← repo/[repoId]/new-proposal
    │  ├─ transfer-throttle.ts 전송 진행 보고 솎기 — 보낸 바이트만 달라진 보고는 100ms 에 한 번, 단계·파일이 넘어가면 바로 ← transfer-store
    │  ├─ inbox-seen.ts        내 파일함의 「새로 옴」 판정 — 본 뒤에 바뀐 파일 · 메모만, 이 기기가 올린 것(경로 + blobHash)은 빼고, 처음 보는 기기는 그때부터 셈. 주소 하나짜리 메모 알아보기 ← inbox-seen·InboxNotes
