@@ -350,6 +350,14 @@ try {
   await inviteOnly.click();
   await inviteOnly.and(page.locator('[aria-checked="false"]')).waitFor();
 
+  // 7-3. 앱이 떠 있을 때 초대 링크를 누르면 다시 불러오지 않고 참여 화면으로 — 올리던 파일이 끊기지 않게
+  await page.evaluate(() => (window.__sameDocument = true));
+  await app.evaluate(({ app: electronApp }) => electronApp.emit('second-instance', {}, ['ListUp.exe', 'listup://join?code=ABCDE23456']));
+  await page.waitForURL((url) => url.pathname === '/join' && url.search === '?code=ABCDE23456');
+  t.must(await page.evaluate(() => window.__sameDocument === true), '초대 링크 → 창을 다시 불러오지 않고 참여 화면으로');
+  await page.goBack();
+  await page.getByText('최근 로그').filter({ visible: true }).waitFor();
+
   // 8. 로그가 보이고, 파일(logs/server.log)에도 남는다 — 다운로드 토큰은 가려서
   await page.getByText('최근 로그').waitFor({ timeout: 10_000 });
   await page.getByText('/api/health', { exact: false }).first().waitFor({ timeout: 10_000 });

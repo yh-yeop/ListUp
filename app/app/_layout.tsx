@@ -1,4 +1,4 @@
-import { Stack, router } from 'expo-router';
+import { Stack, router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { View } from 'react-native';
@@ -9,6 +9,7 @@ import { TelemetryConsent } from '../src/components/TelemetryConsent';
 import { ToastHost } from '../src/components/Toast';
 import { TransferHost } from '../src/components/TransferHost';
 import { Loading } from '../src/components/ui';
+import { useDesktopLinks } from '../src/lib/desktop';
 import { initTelemetry } from '../src/lib/telemetry';
 import { suggestUpdateOnce } from '../src/lib/updates';
 import { AuthProvider, useAuth } from '../src/state/auth';
@@ -16,6 +17,8 @@ import { useTheme } from '../src/theme';
 
 /** 화면을 그리다 난 오류 — expo-router 가 흰 화면 대신 이것을 그린다. */
 export { CrashScreen as ErrorBoundary };
+
+const openRoute = (route: string) => router.push(route as Href);
 
 /**
  * 저장된 토큰을 확인하는 동안에는 Stack 을 아직 그리지 않는다 — 화면이 먼저 뜨면
@@ -42,6 +45,9 @@ function RootNavigator() {
     if (router.canDismiss()) router.dismissAll();
     router.replace('/');
   }, [serverGeneration]);
+
+  // 서버 전환이 스택을 비운 뒤에 열리게 위의 효과보다 뒤에 둔다.
+  useDesktopLinks(!loading, openRoute);
 
   if (loading) {
     return (

@@ -61,6 +61,24 @@ export function useDesktopUpdate(): DesktopUpdateState | null {
   return state && state.status !== 'disabled' ? state : null;
 }
 
+/**
+ * PC 앱에서 초대 링크를 누르면 그 화면을 연다. 앱이 한 번 뜬 뒤부터 듣는다 — 그 전에 온 것은 PC 앱이 그 주소로 불러온다.
+ * 서버를 전환하느라 화면(스택)이 잠시 없을 때(`ready` 가 false) 온 것은 들고 있다가 연다.
+ */
+export function useDesktopLinks(ready: boolean, open: (route: string) => void): void {
+  const [route, setRoute] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  useEffect(() => {
+    if (ready) setListening(true);
+  }, [ready]);
+  useEffect(() => (listening ? desktopBridge()?.onNavigate?.(setRoute) : undefined), [listening]);
+  useEffect(() => {
+    if (!ready || route === null) return;
+    setRoute(null);
+    open(route);
+  }, [ready, route, open]);
+}
+
 /** 이 PC 서버에 들어가는 주소인지 (localhost·127.0.0.1 의 그 포트). */
 export function isOwnHostUrl(url: string, status: HostStatus): boolean {
   try {

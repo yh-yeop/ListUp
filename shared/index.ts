@@ -927,4 +927,9 @@ export interface DesktopBridge {
   updates?: DesktopUpdates;
   /** 1.11.0 부터 — 실행 기록 저장소. */
   telemetry?: DesktopTelemetry;
+  /**
+   * 초대 링크(`listup://join?…`)를 눌러 온 앱 안의 경로(`/join?…`)를 받는다. 돌려준 함수로 그만 듣는다. 듣는 동안에는
+   * PC 앱이 창을 다시 불러오지 않으므로 올리던 파일이 끊기지 않는다. 1.12 까지의 PC 앱에는 없고, 그때는 다시 불러온다.
+   */
+  onNavigate?(listener: (route: string) => void): () => void;
 }

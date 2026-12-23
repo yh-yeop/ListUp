@@ -67,6 +67,15 @@ const bridge: DesktopBridge = {
       ipcRenderer.send(IPC.telemetryDebugCrash);
     },
   },
+  onNavigate(listener) {
+    const handler = (_event: unknown, route: string) => listener(route);
+    ipcRenderer.on(IPC.navigate, handler);
+    ipcRenderer.send(IPC.navigationReady, true);
+    return () => {
+      ipcRenderer.send(IPC.navigationReady, false);
+      ipcRenderer.removeListener(IPC.navigate, handler);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('listupDesktop', bridge);

@@ -398,6 +398,7 @@ desktop/src/
 ├─ host-policy.ts   서버를 저절로 켤지의 판단 — 순수 함수 (설정을 못 읽었으면 켜지 않는다, 멈추면 10분에 세 번까지 다시)
 ├─ server-entry.ts  utilityProcess 안에서 startServer (server/src/start.ts) + main 의 요청 처리
 ├─ backup.ts        백업 — blob 을 비동기로(크기가 다르면 다시, .part 로 쓴 뒤 이름 바꾸기) DB 사본 앞뒤로 두 번 담고, 빠진 파일을 센다
+├─ deep-link.ts     초대 링크(listup://join) → 앱 안의 경로
 ├─ tunnel.ts        공개 주소 — Tailscale Funnel(--bg) / Cloudflare 빠른 터널
 ├─ folders.ts       내 폴더와 비교 — 대화상자로 고른 폴더 안만 훑기·조각 읽기·받아 쓰기
 ├─ folder-paths.ts  그 폴더 안의 경로로 풀기 — 밖으로 나가는 것과 Windows 에서 못 쓰는 이름 거절(순수 함수)
@@ -416,6 +417,8 @@ desktop/src/
 - **묶기** (`scripts/desktop.mjs`) — main·preload 는 esbuild 로 CJS 하나씩, 서버는 우리 코드(server·shared)만 ESM
   하나로 묶고 npm 의존성은 밖에 둡니다. 설치본에서는 창 쪽이 app.asar, 서버와 그 의존성·서버 모드 웹은 resources 에
   들어갑니다(electron-builder 가 extraResources 에서도 node_modules 를 걸러 afterPack 에서 넣습니다).
+- **초대 링크** — 앱이 떠 있을 때 `listup://join` 을 누르면 창을 다시 불러오지 않고 경로만 보내(`onNavigate`) 앱이 옮겨
+  갑니다 — 다시 불러오면 올리던 파일이 끊깁니다. 앱이 아직 듣고 있지 않으면(뜨는 중) 예전처럼 그 주소로 엽니다.
 - **"이 PC" 항목** — 들어가기는 서버 목록에 `http://localhost:<포트>` 를 `이 PC` 로 더해 곧장 붙습니다. 초대 링크는
   localhost 대신 공개 주소(없으면 공유기 안 주소)로 만듭니다 — localhost 는 받는 사람의 기기를 가리키므로.
 - **내 폴더** — 창은 절대 경로로 파일을 열 수 없어 main 이 훑고 읽고 씁니다(올리기는 `UploadSource` 의 `desktop`

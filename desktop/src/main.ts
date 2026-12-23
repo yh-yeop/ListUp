@@ -24,6 +24,7 @@ import {
 import type { DesktopUpdateState, HostSettingsPatch, HostStatus } from '@listup/shared';
 import { allowRoot, readChunk, saveUrl, scanFolder } from './folders.ts';
 import { credentialsAvailable, getCredential, removeCredential, setCredential } from './credentials.ts';
+import { routeFromDeepLink } from './deep-link.ts';
 import { Host, serverLogFile } from './host.ts';
 import { startupPlan } from './host-policy.ts';
 import { IPC } from './protocol.ts';
@@ -67,21 +68,10 @@ if (!app.requestSingleInstanceLock()) {
 const host = new Host({ serverEntry: paths.serverEntry, serverWeb: paths.webServer });
 const updater = new Updater();
 let win: BrowserWindow | null = null;
+/** 창의 앱이 경로를 받을 준비가 됐는지(IPC.navigationReady). 다시 불러오면 처음부터다. */
+let navigationReady = false;
 let tray: Tray | null = null;
 let quitting = false;
-
-/** `listup://join?server=…&code=…` 을 앱 안 주소로. 다른 모양이면 null. */
-function appUrlFromDeepLink(argv: string[]): string | null {
-  const link = argv.find((arg) => arg.startsWith('listup://'));
-  if (!link) return null;
-  try {
-    const url = new URL(link);
-    const route = (url.host + url.pathname).replace(/^\/+|\/+$/g, '');
-    return route === 'join' ? `${ORIGIN}/join${url.search}` : null;
-  } catch {
-    return null;
-  }
-}
 
 /** 웹 빌드를 app:// 로 서빙한다. 파일이 없으면 SPA 라 index.html. */
 function serveWebClient(): void {
@@ -121,7 +111,7 @@ function notify(title: string, body: string): void {
   notice.show();
 }
 
-function createWindow(initialUrl: string | null): BrowserWindow {
+function createWindow(route: string | null): BrowserWindow {
   const window = new BrowserWindow({
     width: 1100,
     height: 780,
@@ -155,6 +145,13 @@ function createWindow(initialUrl: string | null): BrowserWindow {
     else if (/^https?:/i.test(url)) void shell.openExternal(url);
   });
 
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) navigationReady = false;
+  });
+  window.webContents.on('render-process-gone', () => {
+    navigationReady = false;
+  });
+
   window.on('close', (event) => {
     if (quitting || !host.keepsRunning) return;
     // 서버가 돌고 있으면 창만 숨긴다 — 들어와 있는 사람들이 끊기지 않게.
@@ -173,16 +170,21 @@ function createWindow(initialUrl: string | null): BrowserWindow {
     if (win === window) win = null;
   });
   window.once('ready-to-show', () => window.show());
-  void window.loadURL(initialUrl ?? `${ORIGIN}/`);
+  navigationReady = false;
+  void window.loadURL(`${ORIGIN}${route ?? '/'}`);
   return window;
 }
 
-function showWindow(url: string | null = null): void {
+/** 창을 앞으로. `route` 를 주면 그 화면으로 — 앱이 떠 있으면 앱이 옮겨 가게 해, 올리던 파일이 끊기지 않는다. */
+function showWindow(route: string | null = null): void {
   if (!win) {
-    win = createWindow(url);
+    win = createWindow(route);
     return;
   }
-  if (url) void win.loadURL(url);
+  if (route) {
+    if (navigationReady) win.webContents.send(IPC.navigate, route);
+    else void win.loadURL(`${ORIGIN}${route}`);
+  }
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -317,6 +319,10 @@ function registerIpc(): void {
     await shell.openPath(dir);
   });
 
+  ipcMain.on(IPC.navigationReady, (event, ready: boolean) => {
+    if (event.sender === win?.webContents) navigationReady = ready === true;
+  });
+
   ipcMain.handle(IPC.updatesState, () => updater.getState());
   ipcMain.handle(IPC.updatesCheck, () => updater.check());
   ipcMain.handle(IPC.updatesInstall, () => installUpdate());
@@ -337,7 +343,7 @@ function registerIpc(): void {
   registerTelemetryIpc(ipcMain, () => BrowserWindow.getFocusedWindow() ?? win);
 }
 
-app.on('second-instance', (_event, argv) => showWindow(appUrlFromDeepLink(argv)));
+app.on('second-instance', (_event, argv) => showWindow(routeFromDeepLink(argv)));
 
 app.on('window-all-closed', () => {
   // 서버가 돌고 있으면 트레이에 남는다.
@@ -402,5 +408,5 @@ void app.whenReady().then(() => {
   }
   // 창이 있으면 이 PC 서버 화면의 안내(settingsNotice)로 보인다.
   else if (plan.blocked && hidden) notify('ListUp 서버를 켜지 않았습니다', plan.blocked);
-  if (!hidden) showWindow(appUrlFromDeepLink(process.argv));
+  if (!hidden) showWindow(routeFromDeepLink(process.argv));
 });
