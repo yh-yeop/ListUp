@@ -27,7 +27,7 @@ export function RememberLogin({ value, onChange }: { value: boolean; onChange: (
       <Switch
         value={value}
         onValueChange={onChange}
-        trackColor={{ true: colors.accent, false: colors.border }}
+        trackColor={{ true: colors.accent, false: colors.inputBorder }}
         // 스위치 역할은 바깥 줄이 맡는다. 안쪽 스위치까지 읽히면 같은 스위치가 두 번 나온다.
         aria-hidden
       />

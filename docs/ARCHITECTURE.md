@@ -307,6 +307,7 @@ app/
    │  ├─ drop-plan.ts         놓인 것 가르기(낱개 파일 / 폴더 하나 / 빈 것 / 섞임), 파일 끌기 판별, 붙여넣은 그림 이름 ← file-drop
    │  ├─ refresh-failure.ts   새로고침이 실패했을 때 받아 둔 목록을 지킬지(연결 문제·5xx 는 지킴, 403·404 는 오류로) ← useAsync
    │  ├─ troubleshoot.ts      닿지 않은 이유·주소 모양(이 기기·공유기 안·빠른 터널·https 의 http)별 확인 목록 ← troubleshoot
+   │  ├─ palette.ts           라이트/다크 색 — 시험이 글자 4.5:1 · 입력칸 테두리 3:1 을 잼 ← theme
    │  ├─ pending-link.ts      로그인 전에 들어온 저장소·제안 주소를 서버와 함께 들고 가 로그인 뒤 한 번 열기 — 앱 안의 그 두 경로만 받음 ← _layout·index
    │  ├─ more-pages.ts        첫 페이지를 새로 받은 뒤 이어 받은 페이지를 그대로 둘지·같은 수만큼 다시 받을지·버릴지 ← useMorePages
    │  ├─ confirm-text.ts      되돌리기 어려운 일을 묻는 말 — 남은 초대·파일·멤버 수를 세어 적음 ← repo/[repoId]/members·index·proposal
@@ -330,7 +331,7 @@ app/
    │  ├─ CrashScreen.tsx      화면을 그리다 난 오류 — 흰 화면 대신 안내와 「다시 열기」(_layout 의 ErrorBoundary)
    │  ├─ HeaderHome.tsx       돌아갈 화면이 없을 때 머리글의 첫 화면·저장소 버튼(_layout)
    │  └─ QrCode.tsx           초대 링크 QR(qrcode-generator 로 칸을 계산해 View 로 그림)
-   └─ theme.ts                라이트/다크 팔레트
+   └─ theme.ts                간격·글자 크기·누르는 칸, 라이트/다크 고르기(색은 lib/pure/palette)
 ```
 
 ### 플랫폼 차이를 흡수하는 곳

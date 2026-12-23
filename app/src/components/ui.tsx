@@ -452,13 +452,15 @@ export function Field({
 }
 
 const INPUT_FOCUS_BORDER = 2;
+/** hairline 은 폰에서 0.3~0.5 라 색을 진하게 해도 거의 보이지 않는다. */
+const INPUT_BORDER = 1;
 
 export function Input(props: ComponentPropsWithRef<typeof TextInput>) {
   const { colors } = useTheme();
   const field = useContext(FieldContext);
   const [focused, setFocused] = useState(false);
   // 포커스 때 테두리가 두꺼워져도 안쪽 글자가 움직이지 않게 여백으로 상쇄한다.
-  const borderWidth = focused ? INPUT_FOCUS_BORDER : StyleSheet.hairlineWidth;
+  const borderWidth = focused ? INPUT_FOCUS_BORDER : INPUT_BORDER;
   const padding = spacing.md + INPUT_FOCUS_BORDER - borderWidth;
 
   return (
@@ -478,7 +480,7 @@ export function Input(props: ComponentPropsWithRef<typeof TextInput>) {
       style={[
         {
           backgroundColor: colors.surface,
-          borderColor: focused ? colors.accent : colors.border,
+          borderColor: focused ? colors.accent : colors.inputBorder,
           borderWidth,
           borderRadius: radius.md,
           paddingHorizontal: padding,

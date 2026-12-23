@@ -310,7 +310,7 @@ function TunnelCard({ status, act, busy }: { status: HostStatus; act: Act; busy:
                   marginTop: 2,
                   borderRadius: 9,
                   borderWidth: 2,
-                  borderColor: chosen ? colors.accent : colors.border,
+                  borderColor: chosen ? colors.accent : colors.inputBorder,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -489,7 +489,7 @@ function SwitchRow({
         <Body>{label}</Body>
         <Caption>{description}</Caption>
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.accent, false: colors.border }} aria-hidden />
+      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.accent, false: colors.inputBorder }} aria-hidden />
     </Pressable>
   );
 }

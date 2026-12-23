@@ -482,7 +482,7 @@ export default function CompareScreen() {
                 : '하위 폴더 경로까지 같아야 같은 파일로 봅니다 (앨범/노래.mp3 ↔ 앨범/노래.mp3).'}
             </Caption>
           </View>
-          <Switch value={byName} onValueChange={setByName} trackColor={{ true: colors.accent, false: colors.border }} aria-hidden />
+          <Switch value={byName} onValueChange={setByName} trackColor={{ true: colors.accent, false: colors.inputBorder }} aria-hidden />
         </Pressable>
       </Card>
 
