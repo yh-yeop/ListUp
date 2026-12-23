@@ -5,7 +5,7 @@ import { Pressable, RefreshControl, View } from 'react-native';
 import { formatRelativeTime, type MyProposal } from '@listup/shared';
 import { Badge, Body, Caption, Card, EmptyState, ErrorNotice, Loading, Row, Screen, Title } from '../src/components/ui';
 import { ProposalStatusBadge } from '../src/components/ProposalStatusBadge';
-import { ApiError, api } from '../src/api/client';
+import { ApiError, MY_PROPOSALS_LIMIT, api } from '../src/api/client';
 import { useAsync } from '../src/lib/useAsync';
 import { spacing, useTheme } from '../src/theme';
 
@@ -66,6 +66,9 @@ export default function MyProposalsScreen() {
           {proposals.map((proposal) => (
             <MyProposalCard key={proposal.id} proposal={proposal} />
           ))}
+          {proposals.length >= MY_PROPOSALS_LIMIT ? (
+            <Caption>최근 {MY_PROPOSALS_LIMIT}개까지 보여 줍니다. 더 오래된 제안은 그 저장소의 「변경 제안」에서 볼 수 있습니다.</Caption>
+          ) : null}
         </View>
       ) : (
         <Card>

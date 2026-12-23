@@ -253,6 +253,9 @@ const COMMIT_TIMEOUT_MS = 2 * 60_000;
 /** 제안 목록을 한 번에 받는 수. 변경 이력(서버 기본 30)과 같게. */
 const PROPOSAL_PAGE_SIZE = 30;
 
+/** 내 제안을 받는 최대 수 — 서버가 허락하는 가장 큰 값(정하지 않으면 50). 이만큼 오면 화면이 더 있을 수 있다고 알린다. */
+export const MY_PROPOSALS_LIMIT = 100;
+
 /** 응답을 기다리다 시간이 다 돼 난 오류 — 연결 실패와 상태(0)가 같아, 다시 보낼지 정할 때 이것으로 가른다. */
 const timedOutErrors = new WeakSet<ApiError>();
 
@@ -841,7 +844,7 @@ export const api = {
     }),
 
   /** 내가 올린 제안, 저장소를 가로질러 (apiLevel 5). 옛 서버는 404. */
-  myProposals: () => request<{ proposals: MyProposal[] }>('/api/proposals/mine'),
+  myProposals: () => request<{ proposals: MyProposal[] }>(`/api/proposals/mine?limit=${MY_PROPOSALS_LIMIT}`),
 
   reopenProposal: (proposalId: string) =>
     request<{ proposal: ProposalDetail }>(`/api/proposals/${proposalId}/reopen`, { method: 'POST' }),
