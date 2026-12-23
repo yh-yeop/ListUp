@@ -415,7 +415,7 @@ const CHUNK_TIMEOUT_MS = 120_000;
 function sendBytes<T>(
   method: 'PUT' | 'POST',
   path: string,
-  bytes: Blob | Uint8Array,
+  bytes: Uint8Array,
   onProgress?: (loaded: number) => void,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -471,12 +471,8 @@ function sendBytes<T>(
     };
     // RN 의 XMLHttpRequest 는 Uint8Array 가 아니라 ArrayBuffer 를 받는다. 더 큰 버퍼의 일부를 가리키는
     // 배열이면 그 구간만 떼어 보낸다.
-    if (bytes instanceof Uint8Array) {
-      const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-      xhr.send((whole ? bytes.buffer : bytes.slice().buffer) as ArrayBuffer);
-    } else {
-      xhr.send(bytes);
-    }
+    const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+    xhr.send((whole ? bytes.buffer : bytes.slice().buffer) as ArrayBuffer);
   });
 }
 
@@ -714,7 +710,7 @@ export const api = {
   putChunk: (
     uploadId: string,
     offset: number,
-    bytes: Blob | Uint8Array,
+    bytes: Uint8Array,
     onProgress?: (loaded: number) => void,
     signal?: AbortSignal,
   ) => sendBytes<{ upload: UploadSession }>('PUT', `/api/uploads/${uploadId}?offset=${offset}`, bytes, onProgress, signal),

@@ -3,6 +3,7 @@ import { ApiError, api, currentApiBaseUrl, type UploadSource } from '../api/clie
 import { desktopBridge } from './desktop';
 import { forgetUpload, rememberUpload, rememberedUpload } from './upload-sessions';
 import type { CommitResult, UploadSession, UploadedBlob } from '@listup/shared';
+import { FileUnreadable, readPiece, readSlice } from './pure/chunk-reader';
 import { isConnectionLoss } from './pure/request-retry';
 import type { UploadItem } from './pure/transfer-plan';
 import type { TransferPhase } from './pure/transfer-report';
@@ -42,16 +43,19 @@ export const RETRY_WINDOW_MS = 5 * 60_000;
 /** n 번째(0부터) 다시 시도 전에 기다리는 시간 — 1·2·4·8·15·15…초. */
 const retryDelay = (attempt: number) => Math.min(1000 * 2 ** attempt, 15_000);
 
-/** 소스에서 offset 부터 length 바이트를 읽는다. 웹은 File.slice(복사 없음), 네이티브는 파일 핸들. */
+/**
+ * 소스에서 offset 부터 length 바이트까지 읽는다. 조각 하나만 메모리에 올린다. 못 읽으면 FileUnreadable —
+ * 연결이 끊긴 것과 달리 그 파일만 실패한다(pure/chunk-reader).
+ */
 interface ChunkReader {
-  read(offset: number, length: number): Promise<Blob | Uint8Array>;
+  read(offset: number, length: number): Promise<Uint8Array>;
   close(): void;
 }
 
 function openReader(source: UploadSource): ChunkReader {
   if (source.kind === 'web') {
     return {
-      read: async (offset, length) => source.file.slice(offset, offset + length),
+      read: (offset, length) => readSlice(source.file, offset, length),
       close: () => {},
     };
   }
@@ -59,17 +63,23 @@ function openReader(source: UploadSource): ChunkReader {
     const folders = desktopBridge()?.folders;
     if (!folders) throw new ApiError(0, 'internal', 'PC 앱에서만 올릴 수 있는 파일입니다.');
     return {
-      read: (offset, length) => folders.read(source.root, source.relativePath, offset, length),
+      read: (offset, length) => readPiece(() => folders.read(source.root, source.relativePath, offset, length)),
       close: () => {},
     };
   }
   // 네이티브: 파일 전체를 메모리로 읽지 않고 조각만 읽는다.
-  const handle = new File(source.uri).open();
+  let handle: ReturnType<File['open']>;
+  try {
+    handle = new File(source.uri).open();
+  } catch {
+    throw new FileUnreadable();
+  }
   return {
-    read: async (offset, length) => {
-      if (handle.offset !== offset) handle.offset = offset;
-      return handle.readBytes(length);
-    },
+    read: (offset, length) =>
+      readPiece(async () => {
+        if (handle.offset !== offset) handle.offset = offset;
+        return handle.readBytes(length);
+      }),
     close: () => handle.close(),
   };
 }
@@ -398,7 +408,10 @@ export async function uploadMany(
         }
         break;
       }
-      outcome.failures.push({ item, message: err instanceof ApiError ? err.message : '올리지 못했습니다.' });
+      outcome.failures.push({
+        item,
+        message: err instanceof ApiError || err instanceof FileUnreadable ? err.message : '올리지 못했습니다.',
+      });
       if (err instanceof ApiError && (err.code === 'forbidden' || err.status === 401)) {
         for (const rest of items.slice(index + 1)) outcome.failures.push({ item: rest, message: '권한 없음' });
         break;
