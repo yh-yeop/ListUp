@@ -64,6 +64,14 @@ describe('끝내지 않은 나눠 올리기의 한도', () => {
     assert.deepEqual(codes, [200, 413, 413]);
   });
 
+  it('하루 넘게 멈춘 세션은 세지 않는다 — GC 를 꺼 둔 서버에서 영영 못 올리지 않게', async () => {
+    const old = await open(viewer, 900);
+    assert.equal((await put(viewer, old, 0, 800)).statusCode, 200);
+    assert.equal((await start(viewer, 500)).statusCode, 413);
+    h.ctx.db.prepare(`UPDATE upload_sessions SET updated_at = ? WHERE id = ?`).run(Date.now() - 25 * HOUR, old);
+    assert.equal((await start(viewer, 500)).statusCode, 201);
+  });
+
   it('편집자는 세지 않는다', async () => {
     const id = await open(owner, 5000);
     assert.equal((await put(owner, id, 0, 5000)).statusCode, 200);

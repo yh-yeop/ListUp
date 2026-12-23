@@ -204,6 +204,17 @@ describe('complete 가 뜻밖에 실패하면 세션이 남아 다시 부를 수
     assert.deepEqual(tmpFiles(), []);
   });
 
+  it('파일을 옮긴 직후 꺼져 세션 파일이 없으면 404 로 끝내 새로 올리게 한다', async () => {
+    h = await createHarness();
+    const user = await signup(h.app, '사용자');
+    const repoId = await createRepo(h.app, user, '저장소');
+    const id = await sendSession(user, repoId, 'a.txt', Buffer.from('옮겨진 뒤 꺼짐'));
+    fs.rmSync(path.join(h.ctx.config.blobDir, 'tmp', `session_${id}`));
+    assert.equal((await complete(user, id)).statusCode, 404);
+    const session = await h.app.inject({ url: `/api/uploads/${id}`, headers: auth(user) });
+    assert.equal(session.statusCode, 404, '늘 실패하는 세션을 남겨 두지 않는다');
+  });
+
   it('한도로 거절되면 세션과 파일을 치운다', async () => {
     h = await createHarness({ maxStagingBytesPerDay: 10 });
     const owner = await signup(h.app, '소유자');

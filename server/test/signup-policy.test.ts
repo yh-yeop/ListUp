@@ -42,10 +42,12 @@ describe('초대받은 사람만 가입 (LISTUP_SIGNUP=invite)', () => {
     const invite = await createInvite(h.app, owner, repoId, { maxUses: 1 });
     const joined = await signupWith(invite.code);
     assert.equal(joined.statusCode, 201, joined.body);
-    // 가입은 코드를 쓰지 않는다 — 한 번짜리 코드로도 가입한 뒤 참여할 수 있어야 한다.
+    // 가입하면서 코드를 쓰고 바로 참여한다 — 앱이 이어서 부르는 참여는 이미 멤버라 자리를 더 쓰지 않는다.
     const { token, user } = joined.json();
     const session = { token, userId: user.id, displayName: '사람', email: user.email };
-    assert.equal((await join(h.app, session, invite.code)).statusCode, 200);
+    const again = await join(h.app, session, invite.code);
+    assert.equal(again.statusCode, 200);
+    assert.equal(JSON.parse(again.body).alreadyMember, true);
 
     const used = await signupWith(invite.code);
     assert.equal(used.statusCode, 409);
@@ -55,6 +57,15 @@ describe('초대받은 사람만 가입 (LISTUP_SIGNUP=invite)', () => {
     await h.app.inject({ method: 'DELETE', url: `/api/invites/${revoked.id}`, headers: auth(owner) });
     assert.match((await signupWith(revoked.code)).json().error.message, /회수된 초대/);
     assert.equal((await signupWith('AAAAA-22222')).statusCode, 404);
+  });
+
+  it('한 번짜리 초대로는 계정이 하나만 만들어진다 — 동시에 넣어도', async () => {
+    h = await createHarness({ signup: 'invite' });
+    const { owner, repoId } = await ownerWithRepo();
+    const invite = await createInvite(h.app, owner, repoId, { maxUses: 1 });
+    const codes = (await Promise.all([1, 2, 3, 4].map(() => signupWith(invite.code)))).map((res) => res.statusCode).sort();
+    assert.deepEqual(codes, [201, 409, 409, 409]);
+    assert.equal((h.ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n, 2);
   });
 
   it('첫 가입 둘이 겹쳐도 코드 없이 들어오는 것은 하나뿐이다', async () => {

@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
-import { badRequest, conflict, diskFull, tooLarge } from './errors.ts';
+import { StalledUpload, conflict, diskFull, tooLarge } from './errors.ts';
 
 export interface StoredBlob {
   hash: string;
@@ -147,7 +147,7 @@ export class BlobStore {
     } catch (err) {
       await fsp.rm(tmpPath, { force: true });
       if (overflow) throw limitError();
-      if (incoming.stalled()) throw badRequest('파일을 보내던 연결이 멈춰 받기를 그만뒀습니다. 다시 올려 주세요.');
+      if (incoming.stalled()) throw new StalledUpload();
       throw err;
     }
 

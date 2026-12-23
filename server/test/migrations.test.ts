@@ -233,6 +233,49 @@ describe('DB 를 열 때의 안전장치', () => {
     });
   });
 
+  it('밀린 것 가운데 뒤의 것이 실패하면 모두 되돌리고, 다시 켜도 사본은 올리기 전 그대로다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      oldDb(dbPath, latest).close();
+      const migrations = [
+        ...MIGRATIONS,
+        { version: latest + 1, up: `UPDATE users SET display_name = '중간';` },
+        { version: latest + 2, up: 'CREATE TABLE users (id TEXT);' },
+      ];
+      for (let start = 0; start < 2; start += 1) {
+        assert.throws(() => openDb(dbPath, { migrations }), /already exists/);
+        assert.equal(userVersion(dbPath), latest);
+        const copy = new Database(`${dbPath}.before-v${latest + 2}.bak`, { readonly: true });
+        try {
+          assert.equal(copy.pragma('user_version', { simple: true }), latest);
+          assert.deepEqual(copy.prepare(`SELECT display_name FROM users`).all(), [{ display_name: '옛사람' }]);
+        } finally {
+          copy.close();
+        }
+      }
+      openDb(dbPath).close(); // 옛 버전으로 돌아가도 열린다
+    });
+  });
+
+  it('사본을 뜨는 사이 다른 프로세스가 먼저 올렸으면 그쪽 사본을 덮지 않는다 · 오래된 조각은 치운다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      oldDb(dbPath).close();
+      const stale = `${dbPath}.before-v2.bak.99999.partial`;
+      fs.writeFileSync(stale, '쓰다 꺼짐');
+      fs.utimesSync(stale, new Date(0), new Date(0));
+      const copyTo = (db: Database.Database, dest: string) => {
+        openDb(dbPath).close(); // 다른 프로세스
+        db.prepare('VACUUM INTO ?').run(dest);
+      };
+      openDb(dbPath, { copyTo }).close();
+      assert.deepEqual(copies(dir), [`test.db.before-v${latest}.bak`]);
+      const copy = new Database(`${dbPath}.before-v${latest}.bak`, { readonly: true });
+      assert.equal(copy.pragma('user_version', { simple: true }), latest - 1);
+      copy.close();
+    });
+  });
+
   it('새 DB 나 이미 최신인 DB 에는 사본을 만들지 않는다', () => {
     withTempDir((dir) => {
       const dbPath = path.join(dir, 'test.db');

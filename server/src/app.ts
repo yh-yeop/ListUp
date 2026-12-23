@@ -8,7 +8,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import { API_LEVEL, API_VERSION, type ApiErrorBody, type HealthResponse } from '@listup/shared';
 import type { AppContext } from './context.ts';
 import { registerCompression } from './lib/compress.ts';
-import { ApiError, diskFull, isDiskFull } from './lib/errors.ts';
+import { ApiError, StalledUpload, diskFull, isDiskFull } from './lib/errors.ts';
 import { tokenHash, verifyToken } from './lib/auth.ts';
 import type { AuthUser } from './lib/request.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -168,6 +168,8 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
       const payload: ApiErrorBody = {
         error: { code: error.code, message: error.message, details: error.details },
       };
+      // 멈춰서 받다 만 본문이 남은 연결은 다시 쓸 수 없다 — 그 위로 온 다음 요청이 답을 못 받고 걸리지 않게 닫는다.
+      if (error instanceof StalledUpload) reply.header('Connection', 'close');
       return reply.code(error.statusCode).send(payload);
     }
 

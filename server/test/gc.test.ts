@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { collectGarbage, dropUnreferenced, unlinkUnrecorded } from '../src/services/gc.ts';
+import { batches, collectGarbage, dropUnreferenced, unlinkUnrecorded } from '../src/services/gc.ts';
 import {
   auth,
   createHarness,
@@ -191,5 +191,13 @@ describe('참조되지 않는 blob 정리', () => {
       .prepare<[], { blob_hash: string }>(`SELECT blob_hash FROM repo_files LIMIT 1`)
       .get()!;
     assert.ok(await h.ctx.blobs.has(kept.blob_hash));
+  });
+
+  it('지우기를 개수와 크기로 나눈다 — 큰 파일은 하나씩', () => {
+    const row = (size: number) => ({ hash: String(size), size });
+    const sizes = (rows: number[]) => [...batches(rows.map(row), 3, 100)].map((batch) => batch.map((b) => b.size));
+    assert.deepEqual(sizes([1, 2, 3, 4]), [[1, 2, 3], [4]]);
+    assert.deepEqual(sizes([60, 60, 500, 10, 10]), [[60], [60], [500], [10, 10]]);
+    assert.deepEqual(sizes([]), []);
   });
 });

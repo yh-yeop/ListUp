@@ -55,7 +55,7 @@ function migrate(db: Db, dbPath: string, { migrations = MIGRATIONS, copyTo = vac
   const pending = migrations.filter((migration) => migration.version > current);
   if (pending.length === 0) return;
   if (current > 0 && dbPath !== ':memory:') {
-    keepCopy(db, dbPath, pending[pending.length - 1].version, copyTo);
+    keepCopy(db, dbPath, current, pending[pending.length - 1].version, copyTo);
   }
 
   // 표를 다시 만드는 마이그레이션(옛 표를 지우고 새 표로 이름을 바꿈)은 외래키가 켜져 있으면 자식 행까지 지운다.
@@ -64,14 +64,12 @@ function migrate(db: Db, dbPath: string, { migrations = MIGRATIONS, copyTo = vac
   // 전부터 어긋나 있던 행은 이번 일이 아니다 — 그것 때문에 서버가 영영 안 켜지면 안 되므로 늘었는지만 본다.
   let known = current > 0 ? violationsOf(db).length : 0;
   let vacuum = false;
-  for (const migration of pending) {
-    // 서버와 `npm run gc` 가 같이 열 때 둘이 같은 마이그레이션을 돌리지 않게 쓰기 잠금부터 잡고 버전을 다시 본다.
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      if (versionOf(db) >= migration.version) {
-        db.exec('ROLLBACK');
-        continue;
-      }
+  // 밀린 것 전부를 트랜잭션 하나로 — 하나씩 커밋하면 뒤의 것이 실패했을 때 중간 버전으로 남고, 다시 켤 때 그 중간 상태로
+  // 사본을 덮어써 돌아갈 곳이 없어진다. 서버와 `npm run gc` 가 같이 열 때를 위해 쓰기 잠금부터 잡고 버전을 다시 본다.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const migration of pending) {
+      if (versionOf(db) >= migration.version) continue;
       if (migration.up) db.exec(migration.up);
       migration.run?.(db);
       const violations = violationsOf(db);
@@ -84,13 +82,13 @@ function migrate(db: Db, dbPath: string, { migrations = MIGRATIONS, copyTo = vac
       known = violations.length;
       // user_version 은 바인딩 파라미터를 받지 않는다. 값은 코드 상수라 안전.
       db.exec(`PRAGMA user_version = ${migration.version}`);
-      db.exec('COMMIT');
-    } catch (err) {
-      // 디스크가 찬 오류는 SQLite 가 스스로 되돌린 뒤라 ROLLBACK 이 또 실패해 원래 오류를 가린다.
-      if (db.inTransaction) db.exec('ROLLBACK');
-      throw err;
+      vacuum ||= migration.vacuum === true;
     }
-    vacuum ||= migration.vacuum === true;
+    db.exec('COMMIT');
+  } catch (err) {
+    // 디스크가 찬 오류는 SQLite 가 스스로 되돌린 뒤라 ROLLBACK 이 또 실패해 원래 오류를 가린다.
+    if (db.inTransaction) db.exec('ROLLBACK');
+    throw err;
   }
   // VACUUM 은 트랜잭션 밖에서만 된다. 새 DB 에는 치울 것이 없으니 옛 DB 를 올릴 때만.
   if (vacuum && current > 0) db.exec('VACUUM');
@@ -105,13 +103,24 @@ function vacuumInto(db: Db, dest: string): void {
  * 스키마를 올리기 전에 DB 사본(`<db>.before-v<N>.bak`)을 옆에 남긴다 — 새 버전이 잘못됐을 때 돌아갈 곳. 가장 최근 것
  * 하나만 둔다. 사본을 못 만들면 올리지 않고 멈춘다.
  */
-function keepCopy(db: Db, dbPath: string, version: number, copyTo: (db: Db, dest: string) => void): void {
+function keepCopy(
+  db: Db,
+  dbPath: string,
+  current: number,
+  version: number,
+  copyTo: (db: Db, dest: string) => void,
+): void {
   const dest = `${dbPath}.before-v${version}.bak`;
   const partial = `${dest}.${process.pid}.partial`;
   try {
     // 만들다 끊긴 것이 온전한 사본처럼 보이지 않게 다 쓴 뒤에 이름을 준다.
     fs.rmSync(partial, { force: true });
     copyTo(db, partial);
+    // 같이 켠 다른 프로세스가 그 사이 먼저 올렸으면 이것은 올린 뒤의 사본이다 — 그쪽이 남긴 올리기 전 사본을 덮지 않는다.
+    if (versionOf(db) !== current) {
+      fs.rmSync(partial, { force: true });
+      return;
+    }
     // 비밀번호 해시가 들어 있다 — 주인이 DB 파일 권한을 좁혀 두었으면 사본도 같게.
     fs.chmodSync(partial, fs.statSync(dbPath).mode);
     const fd = fs.openSync(partial, 'r+');
@@ -132,12 +141,16 @@ function keepCopy(db: Db, dbPath: string, version: number, copyTo: (db: Db, dest
     );
   }
 
-  const isCopy = new RegExp(`^${escapeRegExp(path.basename(dbPath))}\\.before-v\\d+\\.bak$`);
+  const copyName = new RegExp(`^${escapeRegExp(path.basename(dbPath))}\\.before-v\\d+\\.bak(\\.\\d+\\.partial)?$`);
   for (const name of fs.readdirSync(path.dirname(dbPath))) {
-    if (!isCopy.test(name) || name === path.basename(dest)) continue;
+    const match = copyName.exec(name);
+    if (!match || name === path.basename(dest)) continue;
+    const old = path.join(path.dirname(dbPath), name);
     // 옛 사본을 못 지워도 서버를 켜는 데는 지장이 없다.
     try {
-      fs.rmSync(path.join(path.dirname(dbPath), name), { force: true });
+      // 쓰다 꺼져 남은 조각은 치우되, 다른 프로세스가 지금 쓰는 것일 수 있으니 한 시간은 둔다.
+      if (match[1] && Date.now() - fs.statSync(old).mtimeMs < 60 * 60 * 1000) continue;
+      fs.rmSync(old, { force: true });
     } catch {}
   }
 }

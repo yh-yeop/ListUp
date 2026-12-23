@@ -117,5 +117,6 @@ describe('보내다 멈춘 연결', () => {
     await until(() => uploading() === 0, '임시 파일 정리');
     await until(() => seen.data !== '' || seen.closed, '응답');
     assert.match(seen.data, /HTTP\/1\.1 400/);
+    assert.match(seen.data, /connection: close/i, '본문이 남은 연결을 다시 쓰지 않는다');
   });
 });

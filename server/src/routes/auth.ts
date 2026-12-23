@@ -16,7 +16,7 @@ import { badRequest, conflict, forbidden, notFound, tooManyRequests, unauthorize
 import { RateLimiter } from '../lib/rate-limit.ts';
 import { newId } from '../lib/ids.ts';
 import { body, requireUser, requiredString } from '../lib/request.ts';
-import { assertUsable, lookupInvite, type InviteCodes } from '../services/invites.ts';
+import { assertUsable, joinWithInvite, lookupInvite, type InviteCodes, type InviteView } from '../services/invites.ts';
 import { consumeResetCode } from '../services/password-reset.ts';
 import {
   consumeRecoveryCode,
@@ -128,14 +128,18 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, 
     };
     const insert = db.transaction(() => {
       // 해시를 기다리는 동안 첫 계정이 생겼거나(첫 가입 둘이 겹침) 초대가 회수됐을 수 있다.
+      let invite: InviteView | null = null;
       if (signupNeedsInvite()) {
         if (!inviteCode) throw inviteRequired();
-        assertUsable(lookupInvite(db, inviteCode));
+        invite = lookupInvite(db, inviteCode);
+        assertUsable(invite);
       }
       db.prepare(
         `INSERT INTO users (id, email, password_hash, display_name, created_at)
          VALUES (@id, @email, @password_hash, @display_name, @created_at)`,
       ).run(row);
+      // 가입하면서 그 저장소에 바로 참여한다 — 확인만 하면 한 번짜리 초대 하나로 계정을 얼마든지 만들 수 있다.
+      if (invite) joinWithInvite(db, invite, row.id);
     });
     try {
       insert.immediate();

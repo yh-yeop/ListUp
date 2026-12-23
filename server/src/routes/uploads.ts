@@ -224,7 +224,13 @@ export async function registerUploadRoutes(app: FastifyInstance, ctx: AppContext
     busy.set(row.id, { userId: user.id, bytes: 0 });
     try {
       touch(row.id);
-      const stored = await blobs.completeSession(row.id, row.size);
+      const stored = await blobs.completeSession(row.id, row.size).catch(async (err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ENOENT') throw err;
+        // 파일을 자리로 옮긴 직후 서버가 꺼져 기록만 남은 세션 — 다시 불러도 늘 실패하므로 끝내고, 앱이 새로 올리게 404.
+        db.prepare(`DELETE FROM upload_sessions WHERE id = ?`).run(row.id);
+        await blobs.removeSession(row.id);
+        throw notFound('올리기 세션을 찾을 수 없습니다.');
+      });
       const mimeType = row.name ? mimeForPath(row.name) : DEFAULT_MIME;
       const now = Date.now();
       try {

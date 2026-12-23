@@ -26,6 +26,13 @@ export class ApiError extends Error {
   }
 }
 
+/** 보내던 쪽이 멈춰 받기를 그만둔 직접 올리기. 본문이 남아 있어 응답 뒤 연결을 닫는다(app.ts). */
+export class StalledUpload extends ApiError {
+  constructor() {
+    super('bad_request', '파일을 보내던 연결이 멈춰 받기를 그만뒀습니다. 다시 올려 주세요.');
+  }
+}
+
 export const badRequest = (message: string, details?: unknown) =>
   new ApiError('bad_request', message, details);
 export const unauthorized = (message = '로그인이 필요합니다.') =>

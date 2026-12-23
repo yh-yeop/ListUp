@@ -4,6 +4,7 @@ import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { ApiError, badRequest, conflict, notFound, tooManyRequests } from '../lib/errors.ts';
 import { RateLimiter } from '../lib/rate-limit.ts';
+import { recordEvent } from './events.ts';
 
 export interface InviteRow {
   id: string;
@@ -50,6 +51,33 @@ export function assertUsable(row: InviteView): void {
   if (row.max_uses !== null && row.use_count >= row.max_uses) {
     throw conflict('사용 횟수를 모두 쓴 초대 코드입니다.');
   }
+}
+
+/**
+ * 초대를 한 번 쓰고 그 저장소의 멤버로 넣는다. `assertUsable` 뒤에, 트랜잭션 안에서 부른다 — 참여와, 초대받은 사람만 받는
+ * 서버의 가입이 같이 쓴다.
+ */
+export function joinWithInvite(db: Db, row: InviteRow, userId: string, now: number = Date.now()): void {
+  // 동시에 여러 명이 마지막 한 자리를 쓰는 경우를 막기 위해
+  // use_count 조건을 UPDATE 문 자체에 넣는다.
+  const result = db
+    .prepare(
+      `UPDATE invites SET use_count = use_count + 1
+        WHERE id = ?
+          AND revoked_at IS NULL
+          AND (expires_at IS NULL OR expires_at > ?)
+          AND (max_uses IS NULL OR use_count < max_uses)`,
+    )
+    .run(row.id, now);
+  if (result.changes === 0) throw conflict('사용할 수 없는 초대 코드입니다.');
+
+  db.prepare(`INSERT INTO repo_members (repo_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)`).run(
+    row.repo_id,
+    userId,
+    row.role,
+    now,
+  );
+  recordEvent(db, row.repo_id, { kind: 'member_joined', actorId: userId, role: row.role, inviteId: row.id }, now);
 }
 
 /**

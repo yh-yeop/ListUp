@@ -9,6 +9,7 @@ import {
   INVITE_VIEW_SELECT,
   assertUsable,
   creatorCanInvite,
+  joinWithInvite,
   type InviteCodes,
   type InviteRow,
   type InviteView,
@@ -203,26 +204,7 @@ export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext
     }
     assertUsable(row);
 
-    const now = Date.now();
-    db.transaction(() => {
-      // 동시에 여러 명이 마지막 한 자리를 쓰는 경우를 막기 위해
-      // use_count 조건을 UPDATE 문 자체에 넣는다.
-      const result = db
-        .prepare(
-          `UPDATE invites SET use_count = use_count + 1
-            WHERE id = ?
-              AND revoked_at IS NULL
-              AND (expires_at IS NULL OR expires_at > ?)
-              AND (max_uses IS NULL OR use_count < max_uses)`,
-        )
-        .run(row.id, now);
-      if (result.changes === 0) throw conflict('사용할 수 없는 초대 코드입니다.');
-
-      db.prepare(
-        `INSERT INTO repo_members (repo_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)`,
-      ).run(repoId, user.id, row.role, now);
-      recordEvent(db, repoId, { kind: 'member_joined', actorId: user.id, role: row.role, inviteId: row.id }, now);
-    })();
+    db.transaction(() => joinWithInvite(db, row, user.id))();
 
     return { repo: toRepoSummary(db, getRepoRow(db, repoId)!, row.role), alreadyMember: false };
   });

@@ -45,6 +45,24 @@ const UNREFERENCED = `
 
 /** 트랜잭션 하나에서 지우는 수. 쓰기 잠금과 이벤트 루프를 오래 잡지 않게 나눈다. */
 const BATCH = 50;
+/** 큰 파일은 지우는 데도 시간이 걸린다(1GB 에 0.2초쯤) — 한 번에 이만큼까지만. 이보다 큰 파일은 하나씩. */
+const BATCH_BYTES = 256 * 1024 * 1024;
+
+/** 개수·바이트 한도로 나눈다. */
+export function* batches(rows: BlobRow[], maxCount = BATCH, maxBytes = BATCH_BYTES): Generator<BlobRow[]> {
+  let batch: BlobRow[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    if (batch.length > 0 && (batch.length >= maxCount || bytes + row.size > maxBytes)) {
+      yield batch;
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(row);
+    bytes += row.size;
+  }
+  if (batch.length > 0) yield batch;
+}
 
 /**
  * 한 번 정리한다. 서버가 돌고 있는 중에(다른 프로세스에서도) 불러도 된다 — 지우기 직전에 쓰기 잠금 안에서
@@ -64,10 +82,10 @@ export async function collectGarbage(ctx: AppContext, minAgeMs: number): Promise
     .prepare<[number], BlobRow>(`SELECT b.hash, b.size FROM blobs b WHERE b.created_at < ? AND ${UNREFERENCED}`)
     .all(cutoff);
 
-  for (let from = 0; from < candidates.length; from += BATCH) {
+  for (const batch of batches(candidates)) {
     // DB 를 먼저 정리한다. 파일을 먼저 지우면 그 사이 실패했을 때 "행은 있는데 파일이 없는"
     // 상태가 되어 다운로드가 깨진다. 반대 순서라면 최악이라도 고아 파일이 남고, 아래 2단계가 줍는다.
-    const dropped = dropUnreferenced(ctx, candidates.slice(from, from + BATCH), cutoff);
+    const dropped = dropUnreferenced(ctx, batch, cutoff);
     await setImmediate();
     const { removed, failed } = unlinkUnrecorded(ctx, dropped);
     result.failed += failed;
@@ -178,6 +196,8 @@ async function sweepOrphanFiles(ctx: AppContext, cutoff: number): Promise<number
       const orphans = (await readDirSafe(dir)).filter((entry) => entry.isFile() && !recorded.get(entry.name));
       if (orphans.length === 0) continue;
       // 훑는 사이 그 내용이 올라왔을 수 있다 — 지우는 순간에 쓰기 잠금 안에서 다시 본다.
+      // 큰 고아 파일이 이어져도 요청이 끼어들 틈을 준다.
+      await setImmediate();
       removed += ctx.db
         .transaction(() => {
           let count = 0;
