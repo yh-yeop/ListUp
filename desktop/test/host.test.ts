@@ -2,6 +2,8 @@ import { children, type FakeChild } from './electron-stub.ts';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Host } from '../src/host.ts';
+import { readSettings, writeSettings } from '../src/settings.ts';
+import { Tunnel } from '../src/tunnel.ts';
 
 /** 서버 프로세스를 가짜로 두고 Host 의 상태 흐름만 본다. */
 
@@ -56,5 +58,25 @@ describe('백업하는 동안', () => {
     child.emit('exit', 0);
     await assert.rejects(backup, /꺼졌습니다/);
     assert.equal((await stopping).state, 'stopped');
+  });
+});
+
+describe('공개 방식 바꾸기', () => {
+  test('Funnel 을 끄지 못하면 이유를 알리고 설정은 그대로 둔다', async (t) => {
+    writeSettings({ tunnel: 'tailscale' });
+    t.mock.method(Tunnel, 'disableTailscale', async () => {
+      throw new Error('Funnel 을 끄지 못했습니다');
+    });
+    await assert.rejects(host.update({ tunnel: 'off' }), /끄지 못했습니다/);
+    assert.equal(readSettings().tunnel, 'tailscale');
+    assert.equal(host.status().tunnel.mode, 'tailscale');
+  });
+
+  test('끄면 설정에 남는다', async (t) => {
+    writeSettings({ tunnel: 'tailscale' });
+    const disable = t.mock.method(Tunnel, 'disableTailscale', async () => {});
+    assert.equal((await host.update({ tunnel: 'off' })).tunnel.mode, 'off');
+    assert.equal(disable.mock.callCount(), 1);
+    assert.equal(readSettings().tunnel, 'off');
   });
 });

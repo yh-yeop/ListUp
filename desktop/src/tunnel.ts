@@ -168,12 +168,51 @@ export class Tunnel {
     this.status = OFF;
   }
 
-  /** 공개하지 않기로 했을 때 — 남아 있는 Funnel 설정까지 끈다. */
+  /** 공개하지 않기로 했을 때 — 남아 있는 Funnel 설정까지 끈다. 껐다고 확인하지 못하면 던진다. */
   static disableTailscale(): Promise<void> {
     const binary = findTailscale();
+    // 프로그램이 없으면 켜 둔 Funnel 도 없다.
     if (!binary) return Promise.resolve();
-    return new Promise((resolve) => {
-      execFile(binary, ['funnel', '--https=443', 'off'], { timeout: 10_000, windowsHide: true }, () => resolve());
-    });
+    return turnFunnelOff((args) => runTailscale(binary, args));
   }
+}
+
+export interface CommandResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+function runTailscale(binary: string, args: string[]): Promise<CommandResult> {
+  return new Promise((resolve) => {
+    execFile(binary, args, { timeout: 10_000, windowsHide: true }, (err, stdout, stderr) =>
+      resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr) || (err?.killed ? '10초 안에 답이 없습니다.' : '') }),
+    );
+  });
+}
+
+/** `tailscale funnel status --json` 이 밖으로 열린 443 이 없다고 하는지. 읽을 수 없으면 false (모르면 켜져 있다고 본다). */
+export function funnelIsOff(statusJson: string): boolean {
+  try {
+    const status = JSON.parse(statusJson) as { AllowFunnel?: Record<string, boolean> } | null;
+    return !Object.entries(status?.AllowFunnel ?? {}).some(([host, on]) => on && host.endsWith(':443'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Funnel 을 끈다. 끄지 못했는데 껐다고 알면 모르는 새 계속 공개돼 있으므로, 실패는 오류로 돌려준다.
+ * 이미 꺼져 있을 때도 명령은 실패하므로(지울 설정이 없다고) 그때는 상태를 물어 가른다.
+ */
+export async function turnFunnelOff(run: (args: string[]) => Promise<CommandResult>): Promise<void> {
+  const off = await run(['funnel', '--https=443', 'off']);
+  if (off.ok) return;
+  const status = await run(['funnel', 'status', '--json']);
+  if (status.ok && funnelIsOff(status.stdout)) return;
+  const reason = off.stderr.trim().split(/\r?\n/).filter(Boolean).pop();
+  throw new Error(
+    `Tailscale Funnel 을 끄지 못해 공개 방식을 그대로 두었습니다${reason ? ` (${reason})` : ''}. ` +
+      'Tailscale 이 켜져 있는지 확인하고 다시 해 주세요.',
+  );
 }

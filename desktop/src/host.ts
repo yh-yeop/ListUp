@@ -385,14 +385,17 @@ export class Host extends EventEmitter {
       }
       if (this.running && patch.port !== before.port) throw new Error('포트는 서버를 끈 뒤에 바꿀 수 있습니다.');
     }
+    const newTunnel = patch.tunnel !== undefined && patch.tunnel !== before.tunnel;
+    if (newTunnel && before.tunnel === 'tailscale') {
+      // Funnel 설정은 tailscaled 가 기억하므로, 공개를 그만두면 그것까지 꺼야 밖에서 안 들어온다. 끄지 못하면 여기서
+      // 던져 설정을 그대로 둔다 — "공개하지 않음" 이라고 적어 놓고 공개돼 있지 않게.
+      if (this.tunnel.current.state === 'starting') this.tunnel.close(); // 허용을 기다리던 명령이 뒤늦게 다시 켜지 않게
+      await Tunnel.disableTailscale();
+    }
     const after = writeSettings(
       patch.serverName !== undefined ? { ...patch, serverName: cleanServerName(patch.serverName) } : patch,
     );
-    if (patch.tunnel !== undefined && patch.tunnel !== before.tunnel) {
-      // Funnel 설정은 tailscaled 가 기억하므로, 공개를 그만두면 그것까지 꺼야 밖에서 안 들어온다.
-      if (before.tunnel === 'tailscale') await Tunnel.disableTailscale();
-      if (this.state === 'running') void this.tunnel.open(after.tunnel, after.port);
-    }
+    if (newTunnel && this.state === 'running') void this.tunnel.open(after.tunnel, after.port);
     this.emitChange();
     return this.status();
   }
