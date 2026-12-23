@@ -246,7 +246,7 @@ npm run server        # http://localhost:4000
 복사하면 최근 변경이 빠집니다.
 
 ```bash
-npm run backup -- /백업/listup            # DB(listup-<날짜시각>.db)와 올린 파일(blobs/) 전부. 다시 하면 새 파일만 더합니다
+npm run backup -- /백업/listup            # DB(listup-<날짜시각>.db)와 올린 파일(blobs/) 전부. 올린 파일만큼 자리가 필요하고, 다시 하면 새 파일만 더합니다
 npm run backup -- /백업/listup --db-only  # DB 만 — 목록과 이력은 있지만 파일 내용은 없습니다
 ```
 

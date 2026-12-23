@@ -51,6 +51,9 @@ function watchIdle(stream: Readable, idleMs: number): { chunks: AsyncIterable<Bu
   return { chunks: chunks(), stalled: () => stalled };
 }
 
+/** 서버가 DB 와 일시 파일을 쓰도록 디스크에 남기는 여유. 올리기와 백업이 이만큼은 채우지 않는다. */
+export const DISK_RESERVE_BYTES = 200 * 1024 * 1024;
+
 /**
  * 콘텐츠 주소 파일 저장소.
  * 경로는 `<root>/ab/cd/<hash>` — 한 디렉터리에 파일이 몰리지 않게 두 단계로 쪼갠다.
@@ -70,7 +73,7 @@ export class BlobStore {
   /**
    * 올리기를 받은 뒤에도 남겨 둘 디스크 여유(바이트). 끝까지 채우면 SQLite 가 못 써 로그인·지우기까지 멈춘다. 시험에서 바꾼다.
    */
-  freeSpaceReserve = 200 * 1024 * 1024;
+  freeSpaceReserve = DISK_RESERVE_BYTES;
 
   /** 방금 `place` 가 임시 파일을 옮겨 놓은 것 — 트랜잭션이 커밋에 실패하면 `unplace` 가 되돌린다. */
   private readonly moved = new WeakSet<StagedBlob>();

@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import type { Db } from '../db/index.ts';
+import { DISK_RESERVE_BYTES } from '../lib/storage.ts';
 
 /**
  * 백업 — DB 사본과 blob 파일을 한 폴더에 담는다. PC 앱의 서버 프로세스(desktop/src/server-entry.ts)와 `npm run backup`(src/backup.ts)이 쓴다.
@@ -39,6 +41,19 @@ async function list(dir: string): Promise<fs.Dirent[] | null> {
   }
 }
 
+/** 다른 프로그램(Windows 의 백신·동기화)이 방금 쓴 파일을 잠깐 붙들면 이름을 못 바꾼다 — 조금씩 쉬며 다시 해 본다. */
+async function renameSoon(from: string, to: string): Promise<void> {
+  for (const wait of [50, 150, 300, 500, 1000]) {
+    try {
+      return await fsp.rename(from, to);
+    } catch (err) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      await sleep(wait);
+    }
+  }
+  await fsp.rename(from, to);
+}
+
 /** 내용을 디스크까지 내린 뒤 이름을 바꾼다 — 도중에 꺼져도 반쯤 쓴 파일이 진짜 이름으로 남지 않게. */
 async function copyWhole(src: string, dest: string): Promise<void> {
   const part = `${dest}${PART_SUFFIX}`;
@@ -50,7 +65,7 @@ async function copyWhole(src: string, dest: string): Promise<void> {
     } finally {
       await handle.close();
     }
-    await fsp.rename(part, dest);
+    await renameSoon(part, dest);
   } catch (err) {
     await fsp.rm(part, { force: true }).catch(() => {});
     throw err;
@@ -101,6 +116,61 @@ export async function copyBlobs(from: string, dest: string, signal?: AbortSignal
   return result;
 }
 
+/** 아직 없는 폴더여도 링크까지 푼 진짜 경로 — 있는 데까지 풀고 나머지를 붙인다. */
+function realPath(target: string): string {
+  const absolute = path.resolve(target);
+  try {
+    return fs.realpathSync.native(absolute);
+  } catch {
+    const parent = path.dirname(absolute);
+    return parent === absolute ? absolute : path.join(realPath(parent), path.basename(absolute));
+  }
+}
+
+/** 같은 폴더거나 그 안인지. */
+function isWithin(child: string, parent: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/** 새로 담아야 할 바이트. 이미 같은 크기로 담긴 것은 세지 않는다. */
+async function bytesToCopy(from: string, dest: string, signal?: AbortSignal, top = true): Promise<number> {
+  let bytes = 0;
+  for (const entry of (await list(from)) ?? []) {
+    signal?.throwIfAborted();
+    const source = path.join(from, entry.name);
+    const target = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      if (!(top && entry.name === 'tmp')) bytes += await bytesToCopy(source, target, signal, false);
+    } else if (entry.isFile()) {
+      const size = (await fsp.stat(source).catch(() => null))?.size ?? 0;
+      if ((await fsp.stat(target).catch(() => null))?.size !== size) bytes += size;
+    }
+  }
+  return bytes;
+}
+
+const megabytes = (bytes: number) => `${Math.ceil(bytes / 1024 / 1024).toLocaleString('en-US')}MB`;
+
+/**
+ * 담기 전에 자리를 본다. 서버와 같은 디스크에 담다가 꽉 채우면 백업만 실패하는 것이 아니라 서버도 쓰지 못하게 되므로,
+ * 같은 디스크면 올리기와 같은 여유를 남긴다. 여유를 알 수 없으면(statfs 실패) 넘어간다.
+ */
+async function assertRoom(db: Db, blobDir: string, dir: string, signal?: AbortSignal): Promise<void> {
+  const disk = await fsp.statfs(dir).catch(() => null);
+  if (!disk) return;
+  const dbBytes = (db.pragma('page_count', { simple: true }) as number) * (db.pragma('page_size', { simple: true }) as number);
+  const needed = dbBytes + (await bytesToCopy(blobDir, path.join(dir, 'blobs'), signal));
+  const source = await fsp.stat(blobDir).catch(() => null);
+  const sameDisk = source !== null && source.dev === (await fsp.stat(dir)).dev;
+  const free = disk.bavail * disk.bsize - (sameDisk ? DISK_RESERVE_BYTES : 0);
+  if (needed <= free) return;
+  throw new Error(
+    `백업할 디스크에 자리가 모자랍니다 — ${megabytes(needed)} 이 필요한데 ${megabytes(Math.max(0, free))} 를 쓸 수 있습니다` +
+      `${sameDisk ? '(서버가 쓸 여유는 남깁니다)' : ''}. 자리를 비우거나 다른 디스크의 폴더를 골라 주세요.`,
+  );
+}
+
 /** DB 가 가리키는 blob 해시 — 지금 목록·이력(앞뒤 값)·제안. GC 가 참조로 치는 곳(services/gc.ts)과 같다. */
 function referencedBlobs(file: string): string[] {
   const db = new Database(file, { fileMustExist: true });
@@ -135,7 +205,7 @@ export async function backupDb(db: Db, dir: string): Promise<string> {
   const part = `${file}${PART_SUFFIX}`;
   try {
     await db.backup(part);
-    await fsp.rename(part, file);
+    await renameSoon(part, file);
   } catch (err) {
     await fsp.rm(part, { force: true }).catch(() => {});
     throw err;
@@ -153,10 +223,16 @@ export async function backupDb(db: Db, dir: string): Promise<string> {
  * DB 사본도 다 담은 뒤에야 진짜 이름이 된다 — `listup-<시각>.db` 가 있으면 끝까지 된 백업이다.
  */
 export async function runBackup(db: Db, blobDir: string, dir: string, signal?: AbortSignal): Promise<BackupResult> {
+  // 서버의 파일 폴더에 담으면 자기 자신과 견줘 "이미 있다"며 아무것도 담지 않거나, 담은 것을 다시 담으며 끝나지 않는다.
+  const source = realPath(blobDir);
+  if (isWithin(realPath(dir), source) || isWithin(realPath(path.join(dir, 'blobs')), source)) {
+    throw new Error('서버가 파일을 두는 폴더에는 백업할 수 없습니다. 다른 폴더를 골라 주세요 — 다른 디스크면 더 안전합니다.');
+  }
   await fsp.mkdir(dir, { recursive: true });
   for (const old of (await list(dir)) ?? []) {
     if (/^listup-\d{8}-\d{6}\.db\.part/.test(old.name)) await fsp.rm(path.join(dir, old.name), { force: true });
   }
+  await assertRoom(db, blobDir, dir, signal);
   const file = path.join(dir, `listup-${timestamp(new Date())}.db`);
   const part = `${file}${PART_SUFFIX}`;
   const blobs = path.join(dir, 'blobs');
@@ -174,7 +250,7 @@ export async function runBackup(db: Db, blobDir: string, dir: string, signal?: A
       );
       if (!held) missing += 1;
     }
-    await fsp.rename(part, file);
+    await renameSoon(part, file);
     return {
       file,
       copied: first.copied + second.copied,

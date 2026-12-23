@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
@@ -142,6 +143,49 @@ describe('백업', () => {
     fs.writeFileSync(path.join(out, 'listup-20260101-000000.db.part'), '강제로 꺼졌다');
     const result = await runBackup(db, blobs, out);
     assert.deepEqual(names(out), [a, b, path.basename(result.file)].sort());
+  });
+
+  test('서버의 파일 폴더와 겹치는 곳에는 담지 않는다', async () => {
+    const data = path.dirname(blobs);
+    const link = path.join(dir, 'link');
+    fs.symlinkSync(data, link, 'junction');
+    const before = names(data);
+    for (const dest of [data, blobs, path.join(blobs, 'backup'), link]) {
+      await assert.rejects(runBackup(db, blobs, dest), /파일을 두는 폴더/, dest);
+    }
+    assert.deepEqual(names(data), before);
+    assert.equal((await runBackup(db, blobs, path.join(data, 'backups'))).copied, 2, '데이터 폴더 안의 다른 폴더는 된다');
+  });
+
+  test('자리가 모자라면 아무것도 담지 않는다 — 서버와 같은 디스크를 채우지 않게', async () => {
+    const free = (bytes: number) => mock.method(fsp, 'statfs', async () => ({ bavail: bytes, bsize: 1 }) as unknown as fs.StatsFs);
+    free(200 * 1024 * 1024);
+    try {
+      await assert.rejects(runBackup(db, blobs, out), /자리가 모자랍니다/);
+      assert.deepEqual(names(out), []);
+      mock.restoreAll();
+      free(201 * 1024 * 1024);
+      assert.equal((await runBackup(db, blobs, out)).copied, 2);
+    } finally {
+      mock.restoreAll();
+    }
+  });
+
+  test('다른 프로그램이 잠깐 붙들어 이름을 못 바꾸면 다시 해 본다', async () => {
+    const real = fsp.rename;
+    let refused = 0;
+    mock.method(fsp, 'rename', async (from: string, to: string) => {
+      if (refused < 2) {
+        refused += 1;
+        throw Object.assign(new Error('붙들렸다'), { code: 'EPERM' });
+      }
+      return real(from, to);
+    });
+    try {
+      assert.equal((await runBackup(db, blobs, out)).copied, 2);
+    } finally {
+      mock.restoreAll();
+    }
   });
 });
 
