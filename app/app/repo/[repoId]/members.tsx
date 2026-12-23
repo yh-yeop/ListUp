@@ -7,6 +7,7 @@ import {
   ROLE_DESCRIPTION,
   ROLE_LABEL,
   formatRelativeTime,
+  type Invite,
   type Member,
   type RepoSummary,
 } from '@listup/shared';
@@ -28,6 +29,7 @@ import {
 import { RepoNav } from '../../../src/components/RepoNav';
 import { ApiError, api } from '../../../src/api/client';
 import { confirmAction, notifyError, notifySuccess } from '../../../src/lib/dialogs';
+import { describeRemoveMember, usableInvites } from '../../../src/lib/pure/confirm-text';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useAuth } from '../../../src/state/auth';
 import { fontSize, spacing, useTheme } from '../../../src/theme';
@@ -136,20 +138,54 @@ export default function MembersScreen() {
     }
   }
 
-  async function removeMember(member: Member) {
-    if (busy) return;
+  /** 지금 쓸 수 있는 초대. 못 받으면 null — 그 때문에 내보내기를 막지는 않는다. */
+  async function loadUsableInvites(): Promise<Invite[] | null> {
+    try {
+      return usableInvites((await api.listInvites(repoId)).invites);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 내보낸 사람이 들어올 때 쓴 초대 링크는 그대로 살아 있다 — 회수하지 않으면 그 링크로 다시 들어온다.
+   * 목록은 내보낸 뒤에 다시 받는다(그 사람이 발급한 초대는 이미 못 쓰게 됐다).
+   */
+  async function offerRevokeInvites() {
+    const usable = await loadUsableInvites();
+    if (!usable || usable.length === 0) return;
     const ok = await confirmAction({
-      title: `${member.displayName} 님을 내보낼까요?`,
-      message: '이 사람은 더 이상 저장소를 볼 수 없게 됩니다.',
-      confirmLabel: '내보내기',
+      title: `쓸 수 있는 초대 ${usable.length}개도 회수할까요?`,
+      message:
+        '회수하면 그 링크나 코드로는 아무도 새로 들어올 수 없습니다. 이미 참여한 사람은 그대로 남고, 초대는 새로 만들 수 있습니다.',
+      confirmLabel: '회수',
+      cancelLabel: '그대로 두기',
       destructive: true,
     });
     if (!ok) return;
+    const results = await Promise.allSettled(usable.map((invite) => api.revokeInvite(invite.id)));
+    const failed = results.filter((result) => result.status === 'rejected').length;
+    if (failed > 0) {
+      notifyError(`초대 ${failed}개를 회수하지 못했습니다.`, '「초대」 탭에서 다시 회수해 주세요.');
+    } else notifySuccess(`초대 ${usable.length}개를 회수했습니다.`);
+  }
 
+  async function removeMember(member: Member) {
+    if (busy) return;
+    // 묻기 전에 초대 목록을 기다리는 동안에도 다른 버튼을 누르지 못하게 먼저 잠근다.
     setBusy({ userId: member.userId, action: 'remove' });
     try {
+      const usable = await loadUsableInvites();
+      const ok = await confirmAction({
+        title: `${member.displayName} 님을 내보낼까요?`,
+        message: describeRemoveMember(usable?.length ?? null),
+        confirmLabel: '내보내기',
+        destructive: true,
+      });
+      if (!ok) return;
       await api.removeMember(repoId, member.userId);
       notifySuccess(`${member.displayName} 님을 내보냈습니다.`);
+      await offerRevokeInvites();
       // 내보낸 사람의 줄이 사라질 때까지 잠가 둔다 — 그 줄의 버튼을 다시 누르면 없는 멤버라 오류가 난다.
       await state.refresh();
     } catch (err) {
