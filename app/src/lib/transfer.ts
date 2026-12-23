@@ -16,7 +16,7 @@ import { isConnectionLoss } from './pure/request-retry';
 import type { UploadItem } from './pure/transfer-plan';
 import type { TransferPhase } from './pure/transfer-report';
 import { runUploadQueue, type UploadFailureKind } from './pure/upload-queue';
-import { sessionKey } from './pure/upload-sessions';
+import { blobKey, sessionKey } from './pure/upload-sessions';
 
 export { SAME_SIZE_HINT, knownHashes, overwritesOf, remoteFilesOf, splitUnchanged, type RemoteFiles, type UploadItem } from './pure/transfer-plan';
 
@@ -471,7 +471,10 @@ export async function uploadAndCommit(
   signal: AbortSignal | undefined,
   options: CommitOptions,
 ): Promise<UploadOutcome & CommittedUpload> {
-  const keys = new Map(items.map((item) => [item, rememberKey(repoId, item.source)]));
+  const baseUrl = currentApiBaseUrl();
+  const keys = new Map(
+    items.map((item) => [item, baseUrl === null ? null : blobKey(baseUrl, repoId, item.source, item.path)]),
+  );
   const keysOf = (list: { item: UploadItem }[]) =>
     list.map(({ item }) => keys.get(item)).filter((key): key is string => typeof key === 'string');
   const memo = await rememberedBlobs(keysOf(items.map((item) => ({ item }))));

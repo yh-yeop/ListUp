@@ -44,6 +44,15 @@ export function sessionKey(baseUrl: string, repoId: string, source: SessionSourc
   return `${baseUrl}\n${repoId}\n${where}\n${source.size}\n${lastModified}`;
 }
 
+/**
+ * 다 올린 파일의 해시를 기억할 때의 키 — 저장소에서 둘 자리까지 넣는다. 낱개로 고른 파일은 경로를 몰라 이름·크기·고친
+ * 시각이 같은 다른 파일(압축을 푼 `version.json` 둘)과 키가 같아지는데, 세션과 달리 여기서는 남의 내용이 그대로 커밋된다.
+ */
+export function blobKey(baseUrl: string, repoId: string, source: SessionSource, dest: string): string | null {
+  const key = sessionKey(baseUrl, repoId, source);
+  return key === null ? null : `${key}\n${dest.normalize('NFC')}`;
+}
+
 /** 저장해 둔 글을 읽는다. 깨졌거나 모양이 다른 항목은 버린다. */
 export function parseSessions(raw: string | null): SessionMemo {
   if (!raw) return {};

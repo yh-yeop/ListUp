@@ -134,6 +134,9 @@ function updateEntry(
   return { ...store, servers: store.servers.map((entry) => (entry.id === id ? change(entry) : entry)) };
 }
 
+/** 그 항목이 아직 이 주소의 서버인지 — 다른 탭이 주소를 바꿨으면 옛 서버의 토큰을 새 주소에 넣지 않는다. */
+const isAt = (entry: ServerEntry, url: string) => serverUrl(entry) === url || hasAddress(entry, url);
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -185,13 +188,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 다시 들어왔으니 "로그인이 끊겼습니다" 안내는 끝났다.
       clearAccountNotice('session-ended');
       await commit((s) =>
-        updateEntry(s, id, (e) => ({
-          ...e,
-          token,
-          user: nextUser,
-          lastUsedAt: Date.now(),
-          signedOut: false,
-        })),
+        updateEntry(s, id, (e) =>
+          isAt(e, url) ? { ...e, token, user: nextUser, lastUsedAt: Date.now(), signedOut: false } : e,
+        ),
       );
       setStartAtServerList(false);
       if (storeRef.current.activeId !== id) return;
@@ -441,7 +440,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const result = await api.changePassword({ currentPassword, newPassword });
         // 서버가 토큰 세대를 올려 이전 토큰을 모두 끊었다. 이 기기만 새 토큰으로 이어 간다.
         if (storeRef.current.activeId === entry.id) setApiTarget(serverUrl(entry), result.token);
-        await commit((s) => updateEntry(s, entry.id, (e) => ({ ...e, token: result.token })), {
+        await commit((s) => updateEntry(s, entry.id, (e) => (isAt(e, serverUrl(entry)) ? { ...e, token: result.token } : e)), {
           evenIfNotSaved: true,
         });
         // 저장해 둔 비밀번호가 있으면 새 비밀번호로 바꿔 둔다. 안 그러면 다음 자동 로그인이 실패한다.
@@ -457,7 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const result = await api.logoutOthers();
         // 비밀번호 변경과 같다 — 세대가 올라 이 기기의 옛 토큰도 끊겼으니 새 토큰으로 갈아 끼운다.
         if (storeRef.current.activeId === entry.id) setApiTarget(serverUrl(entry), result.token);
-        await commit((s) => updateEntry(s, entry.id, (e) => ({ ...e, token: result.token })), {
+        await commit((s) => updateEntry(s, entry.id, (e) => (isAt(e, serverUrl(entry)) ? { ...e, token: result.token } : e)), {
           evenIfNotSaved: true,
         });
       },

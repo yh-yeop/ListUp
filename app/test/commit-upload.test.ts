@@ -16,7 +16,7 @@ function server(start: Record<string, string>) {
   const files = new Map(Object.entries(start));
   const sent: CommitChange[][] = [];
   /** 앞에서부터 하나씩 — before: 닿기 전에 끊김, after: 반영하고 응답만 잃음 */
-  const losses: ('before' | 'after')[] = [];
+  const losses: ('before' | 'after' | null)[] = [];
   const commit = async (changes: CommitChange[]): Promise<CommitResult> => {
     sent.push(changes);
     const loss = losses.shift();
@@ -133,7 +133,7 @@ describe('commitUploaded — 올리는 사이 다른 사람이 바꿨을 때', (
     assert.deepEqual([commit?.added, commit?.updated], [1, 1]);
     assert.deepEqual(leftOut, []);
     assert.equal(srv.files.get('고침.txt'), 'e2');
-    assert.equal('expect' in srv.sent[1].find((c) => c.path === '고침.txt')!, false);
+    assert.equal(srv.sent[1].find((c) => c.path === '고침.txt')!.expect, '남의것', '덮어쓰기로 한 것은 그때 본 내용까지다');
     assert.equal(srv.sent[1].find((c) => c.path === '새.txt')!.expect, null, '묻지 않은 파일은 그대로 지킨다');
   });
 
@@ -144,6 +144,36 @@ describe('commitUploaded — 올리는 사이 다른 사람이 바꿨을 때', (
     assert.deepEqual(leftOut, ['고침.txt']);
     assert.equal(commit?.added, 1);
     assert.equal(srv.files.get('고침.txt'), '남의것');
+  });
+
+  it('덮어쓰기로 한 뒤 응답을 잃은 사이 또 바뀌었으면 다시 묻는다', async () => {
+    const srv = server({ 'a.txt': 'theirs1' });
+    srv.losses.push(null, 'after');
+    const { promise, asked } = run(srv, [{ path: 'a.txt', blobHash: 'mine', seen: 'old' }], {
+      answers: ['overwrite', 'skip'],
+      onWait: () => srv.files.set('a.txt', 'theirs2'),
+    });
+    const { leftOut } = await promise;
+    assert.deepEqual(asked, [['a.txt'], ['a.txt']]);
+    assert.deepEqual(leftOut, ['a.txt']);
+    assert.equal(srv.files.get('a.txt'), 'theirs2');
+  });
+
+  it('응답을 잃은 커밋으로 올라간 파일은, 다른 파일을 뺀 뒤에도 올라간 것으로 센다', async () => {
+    const srv = server({ 'a.txt': 'a0', 'b.txt': 'b0' });
+    srv.losses.push('after');
+    const { promise } = run(
+      srv,
+      [
+        { path: 'a.txt', blobHash: 'a1', seen: 'a0' },
+        { path: 'b.txt', blobHash: 'b1', seen: 'b0' },
+      ],
+      { answers: ['skip'], onWait: () => srv.files.set('b.txt', 'b-theirs') },
+    );
+    const { commit, leftOut } = await promise;
+    assert.deepEqual(leftOut, ['b.txt']);
+    assert.equal(commit?.updated, 1);
+    assert.equal(commit?.unchanged, false);
   });
 
   it('모두 뺐으면 커밋하지 않는다', async () => {

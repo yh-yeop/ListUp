@@ -47,13 +47,13 @@ export interface CommittedUpload {
   leftOut: string[];
 }
 
+/** seen 은 사용자에게 알릴 수를 셀 때(무엇이 바뀌었나), expect 는 다음에 보낼 조건이다. 처음에는 같다. */
 interface Pending extends UploadedFile {
-  /** 덮어쓰기로 했다 — expect 없이 보낸다. */
-  force?: boolean;
+  expect: string | null | undefined;
 }
 
-const toChange = ({ path, blobHash, seen, force }: Pending): CommitChange =>
-  force || seen === undefined ? { path, blobHash } : { path, blobHash, expect: seen };
+const toChange = ({ path, blobHash, expect }: Pending): CommitChange =>
+  expect === undefined ? { path, blobHash } : { path, blobHash, expect };
 
 /** 응답을 잃은 커밋이 한 일 — 본 것과 견줘 센다. 하나라도 모르면 null(서버가 준 결과를 그대로 쓴다). */
 function countsOf(files: readonly Pending[]): CommitResult | null {
@@ -68,7 +68,7 @@ function countsOf(files: readonly Pending[]): CommitResult | null {
 }
 
 export async function commitUploaded(files: readonly UploadedFile[], deps: CommitDeps): Promise<CommittedUpload> {
-  let pending: Pending[] = [...files];
+  let pending: Pending[] = files.map((file) => ({ ...file, expect: file.seen }));
   const leftOut: string[] = [];
   /** 응답을 못 받은 커밋이 있다 — 그것이 이미 반영됐을 수 있다. */
   let lostResponse = false;
@@ -107,7 +107,7 @@ export async function commitUploaded(files: readonly UploadedFile[], deps: Commi
       const staleSet = new Set(stale);
       const isOurs = (file: Pending) => current?.get(file.path) === file.blobHash;
       const theirs = pending.filter((file) => staleSet.has(file.path) && !isOurs(file));
-      const waiting = pending.filter((file) => !staleSet.has(file.path) && file.seen !== file.blobHash);
+      const waiting = pending.filter((file) => !staleSet.has(file.path) && file.expect !== file.blobHash);
       if (theirs.length === 0 && waiting.length === 0) {
         // 모두 이미 우리 내용 그대로다 — 응답을 잃은 커밋이 됐거나, 남이 같은 파일을 올렸다.
         const nothing: CommitResult = { snapshotId: null, unchanged: true, added: 0, updated: 0, deleted: 0 };
@@ -117,9 +117,13 @@ export async function commitUploaded(files: readonly UploadedFile[], deps: Commi
       const theirPaths = new Set(theirs.map((file) => file.path));
       if (answer === 'skip') leftOut.push(...theirPaths);
       pending = pending.flatMap((file): Pending[] => {
-        if (theirPaths.has(file.path)) return answer === 'overwrite' ? [{ ...file, force: true }] : [];
+        if (theirPaths.has(file.path)) {
+          if (answer !== 'overwrite') return [];
+          // 덮어쓰기로 한 것은 지금 본 그 내용까지다 — 조건 없이 보내면, 다시 보내는 사이 또 올라온 것을 묻지 않고 덮는다.
+          return [{ ...file, expect: current ? (current.get(file.path) ?? null) : undefined }];
+        }
         // 이미 우리 내용인 파일은 그것을 본 것으로 — 다시 어긋나지 않는다.
-        return staleSet.has(file.path) ? [{ ...file, seen: file.blobHash }] : [file];
+        return staleSet.has(file.path) ? [{ ...file, expect: file.blobHash }] : [file];
       });
     }
   }
