@@ -128,7 +128,7 @@ export default function CompareScreen() {
   async function download(files: RepoFile[]) {
     if (!folder) return;
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    const toFolder = folder.save !== null;
+    const toFolder = folder.startSaving !== null;
     const ok = await confirmAction({
       title: `${files.length}개를 받을까요?`,
       message: toFolder
@@ -140,7 +140,7 @@ export default function CompareScreen() {
 
     const failures: string[] = [];
     let received = 0;
-    const save = folder.save;
+    const save = folder.startSaving?.() ?? null;
     const handle = runTransfer({
       kind: 'download',
       repoId,
@@ -576,7 +576,7 @@ export default function CompareScreen() {
 
           {tab === 'repoOnly' ? (
             <Button
-              label={selectedCount > 0 ? `고른 ${selectedCount}개 ${folder?.save ? '내 폴더로 받기' : '받기'}` : '받을 파일을 고르세요'}
+              label={selectedCount > 0 ? `고른 ${selectedCount}개 ${folder?.startSaving ? '내 폴더로 받기' : '받기'}` : '받을 파일을 고르세요'}
               icon="download-outline"
               full
               disabled={selectedCount === 0 || busy}
@@ -596,7 +596,7 @@ export default function CompareScreen() {
               onPress={act}
             />
           ) : null}
-          {tab === 'repoOnly' && folder && !folder.save ? (
+          {tab === 'repoOnly' && folder && !folder.startSaving ? (
             <Caption>
               브라우저는 고른 폴더에 쓸 수 없어 브라우저의 내려받기 폴더로 받습니다. 폴더에 바로 넣으려면 PC 앱이나
               안드로이드 앱을 쓰세요.

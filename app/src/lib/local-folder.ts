@@ -4,7 +4,8 @@ import { Platform } from 'react-native';
 import type { UploadSource } from '../api/client';
 import { desktopBridge } from './desktop';
 import { measureFile } from './files';
-import { saveFolderLabel, saveIntoFolder } from './save-folder';
+import type { SaveSlot } from './pure/save-tree';
+import { openSaveSlot, saveFolderLabel, saveIntoFolder } from './save-folder';
 
 /**
  * 내 폴더 — "내 폴더와 비교"가 고른 기기의 폴더. 고를 때마다 새로 훑고, 저장해 두지 않는다.
@@ -33,9 +34,14 @@ export interface LocalFolder {
   truncated: boolean;
   /** 같은 폴더를 다시 훑는다. 브라우저는 다시 골라야 해서 null. */
   rescan: (() => Promise<LocalFolder>) | null;
-  /** 받은 파일을 이 폴더 안 relativePath 에 둔다(하위 폴더를 만든다). 브라우저는 폴더에 쓸 수 없어 null. */
-  save: ((relativePath: string, url: string, onProgress?: (fraction: number) => void) => Promise<void>) | null;
+  /**
+   * 받기 한 번을 시작한다 — 돌려준 함수가 받은 파일을 이 폴더 안 relativePath 에 둔다(하위 폴더를 만든다). 파일마다 폴더를
+   * 다시 훑지 않도록 그 함수가 이름 장부를 들고 있다. 브라우저는 폴더에 쓸 수 없어 null.
+   */
+  startSaving: (() => SaveFile) | null;
 }
+
+export type SaveFile = (relativePath: string, url: string, onProgress?: (fraction: number) => void) => Promise<void>;
 
 /** 훑는 최대 파일 수. */
 const MAX_SCAN = 20_000;
@@ -92,7 +98,7 @@ async function scanDesktop(root: string): Promise<LocalFolder> {
       };
     }),
     rescan: () => scanDesktop(root),
-    save: async (relativePath, url) => {
+    startSaving: () => async (relativePath, url) => {
       await folders.save(root, relativePath, url);
     },
   };
@@ -147,28 +153,22 @@ function scanAndroid(root: Directory): LocalFolder {
     entries,
     truncated,
     rescan: async () => scanAndroid(root),
-    save: (relativePath, url, onProgress) => saveIntoAndroidFolder(root, relativePath, url, onProgress),
+    startSaving: () => {
+      const slot = openSaveSlot(root);
+      return (relativePath, url, onProgress) => saveIntoAndroidFolder(slot, relativePath, url, onProgress);
+    },
   };
 }
 
-/** 하위 폴더를 찾거나 만든다. */
-function childDirectory(parent: Directory, name: string): Directory {
-  for (const item of parent.list()) {
-    if (item instanceof Directory && item.name === name) return item;
-  }
-  return parent.createDirectory(name);
-}
-
 async function saveIntoAndroidFolder(
-  root: Directory,
+  root: SaveSlot<Directory>,
   relativePath: string,
   url: string,
   onProgress?: (fraction: number) => void,
 ): Promise<void> {
   const segments = relativePath.split('/');
   const name = segments.pop()!;
-  let dir = root;
-  for (const segment of segments) dir = childDirectory(dir, segment);
+  const slot = root.folder(segments);
 
   // 캐시에 받은 뒤(끊기면 이어서) 폴더로 옮긴다 — SAF 폴더에는 받는 작업이 바로 쓰지 못한다.
   const cacheDir = new Directory(Paths.cache, 'listup-compare');
@@ -190,7 +190,7 @@ async function saveIntoAndroidFolder(
     }
   }
   if (!result || result.status >= 400) throw new Error('파일을 받지 못했습니다.');
-  await saveIntoFolder(new File(result.uri), dir);
+  await saveIntoFolder(new File(result.uri), slot);
 }
 
 // ---------------------------------------------------------------------------
@@ -230,7 +230,7 @@ function pickOnWeb(): Promise<LocalFolder | null> {
         entries: entries.slice(0, MAX_SCAN),
         truncated: entries.length > MAX_SCAN,
         rescan: null,
-        save: null,
+        startSaving: null,
       });
     });
     input.addEventListener('cancel', () => finish(null));

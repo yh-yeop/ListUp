@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { confirmAction } from './dialogs';
+import { SaveSlot } from './pure/save-tree';
 
 /**
  * 안드로이드에서 받은 파일을 둘 폴더 — 처음 받을 때 한 번 고르고 기억한다.
@@ -74,21 +75,47 @@ export function saveFolderLabel(dir: Directory): string {
   }
 }
 
+/** 폴더 하나를 이름 장부로 연다 — 받기 한 번 동안 쓰고 버린다(그 사이 다른 앱이 넣은 파일은 다음 받기에서 본다). */
+export function openSaveSlot(dir: Directory): SaveSlot<Directory> {
+  return new SaveSlot(dir, {
+    list: (folder) => {
+      try {
+        return folder.list().map((item) => ({ name: item.name, dir: item instanceof Directory ? item : null }));
+      } catch {
+        return []; // 목록을 못 읽어도 저장은 시도한다 — 이름이 겹치면 copy 가 실패한다.
+      }
+    },
+    create: (parent, name) => parent.createDirectory(name),
+  });
+}
+
+/** 저장 폴더에 여러 파일을 이어 받는 동안의 장부 — 도중에 폴더를 새로 고르면 그 폴더로 새로 연다. */
+export interface SaveJob {
+  slotFor(dir: Directory): SaveSlot<Directory>;
+}
+
+export function startSaveJob(): SaveJob {
+  let slot: SaveSlot<Directory> | null = null;
+  return {
+    slotFor: (dir) => {
+      if (slot === null || slot.dir.uri !== dir.uri) slot = openSaveSlot(dir);
+      return slot;
+    },
+  };
+}
+
 /**
  * 캐시에 받아 둔 파일을 저장 폴더로 옮긴다(스트림 복사 — 큰 파일도 메모리에 올리지 않는다).
  * 같은 이름이 있으면 덮어쓰지 않고 "이름 (1).확장자" 로. 돌려주는 값은 저장한 이름.
  */
-export async function saveIntoFolder(cached: File, dir: Directory): Promise<string> {
-  const taken = new Set<string>();
+export async function saveIntoFolder(cached: File, slot: SaveSlot<Directory>): Promise<string> {
+  const name = slot.claim(cached.name);
   try {
-    for (const entry of dir.list()) taken.add(entry.name);
-  } catch {
-    // 목록을 못 읽어도 저장은 시도한다 — 이름이 겹치면 아래 copy 가 실패한다.
-  }
-  const name = uniqueName(cached.name, taken);
-  if (name !== cached.name) cached.rename(name);
-  try {
-    await cached.copy(dir);
+    if (name !== cached.name) cached.rename(name);
+    await cached.copy(slot.dir);
+  } catch (err) {
+    slot.release(name);
+    throw err;
   } finally {
     try {
       cached.delete();
@@ -97,15 +124,4 @@ export async function saveIntoFolder(cached: File, dir: Directory): Promise<stri
     }
   }
   return name;
-}
-
-function uniqueName(name: string, taken: Set<string>): string {
-  if (!taken.has(name)) return name;
-  const dot = name.lastIndexOf('.');
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-  for (let i = 1; ; i += 1) {
-    const candidate = `${stem} (${i})${ext}`;
-    if (!taken.has(candidate)) return candidate;
-  }
 }

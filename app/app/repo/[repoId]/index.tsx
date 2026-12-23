@@ -40,7 +40,7 @@ import { previewKind } from '../../../src/lib/pure/preview';
 import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
 import { useFileDrop, type DropPlan, type DroppedItem, type FileDropVia } from '../../../src/lib/file-drop';
-import { downloadFromRepo, pauseBetweenDownloads, pickFiles, pickFolder, type PickedFiles, type PickedFolder } from '../../../src/lib/files';
+import { downloadFromRepo, pauseBetweenDownloads, pickFiles, pickFolder, startSaveJob, type PickedFiles, type PickedFolder } from '../../../src/lib/files';
 import { listRepoFolder } from '../../../src/lib/folder-compare';
 import {
   folderHasNew,
@@ -341,10 +341,12 @@ export default function RepoFilesScreen() {
   async function downloadFiles(list: FileEntry[]): Promise<boolean> {
     if (bulkBusy || list.length === 0) return false;
     setBulkBusy(true);
+    const job = startSaveJob();
     try {
       const tally = await runDownloads(
         list,
-        (file) => downloadFromRepo(repoId, { path: file.path, snapshotId, archive: false, fileName: file.name }),
+        (file) =>
+          downloadFromRepo(repoId, { path: file.path, snapshotId, archive: false, fileName: file.name }, undefined, job),
         pauseBetweenDownloads,
         (err) => (err instanceof ApiError ? err.message : undefined),
       );

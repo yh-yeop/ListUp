@@ -293,6 +293,7 @@ app/
    │  ├─ download-report.ts   여러 파일 차례로 받기(취소하면 그만, 실패는 세고 계속)와 결과 문구 — 웹은 「시작했습니다」까지만 ← files·repo/[repoId]/index
    │  ├─ file-size.ts         기기 파일의 크기 정하기 — 모르거나 0 이라고 하면 재고 한 바이트 읽어 봄, 그래도 모르면 올리지 않음 ← files·local-folder·share-inbox
    │  ├─ per-server.ts        서버에서 받은 값을 물어본 주소와 함께 기억 — 늦게 온 옛 서버의 답이 새 서버의 한도가 되지 않게 ← api/client
+   │  ├─ save-tree.ts         받은 파일을 둘 폴더의 이름 장부 — 받기 한 번에 폴더마다 목록 한 번, 겹치면 「이름 (1)」 ← save-folder·local-folder
    │  ├─ compare-core.ts      폴더 대조(올릴 때 서버가 쓰는 이름 모양으로 — NFC·앞뒤 공백) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy), 탭 여럿일 때 저장된 목록에 변경만 얹기(applyToStored) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search

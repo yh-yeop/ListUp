@@ -8,7 +8,17 @@ import { api, authHeaders, resolveApiUrl } from '../api/client';
 import type { UploadSource } from '../api/client';
 import { settleSize } from './pure/file-size';
 import type { DownloadOutcome } from './pure/download-report';
-import { ensureSaveFolder, forgetSaveFolder, saveFolderLabel, saveFolderSupported, saveIntoFolder } from './save-folder';
+import {
+  ensureSaveFolder,
+  forgetSaveFolder,
+  saveFolderLabel,
+  saveFolderSupported,
+  saveIntoFolder,
+  startSaveJob,
+  type SaveJob,
+} from './save-folder';
+
+export { startSaveJob } from './save-folder';
 
 /** 기기 파일의 크기. 알려 준 값이 없거나 0 이면 열어서 재고, 그래도 모르면 null — 0바이트로 올리지 않는다(pure/file-size). */
 export function measureFile(uri: string, reported?: number | null): number | null {
@@ -186,6 +196,8 @@ export async function downloadFromRepo(
   repoId: string,
   target: { path: string; snapshotId?: string; archive?: boolean; fileName: string },
   onProgress?: (fraction: number) => void,
+  /** 여러 파일을 이어 받을 때 — 저장 폴더의 목록을 파일마다 다시 읽지 않는다. */
+  job: SaveJob = startSaveJob(),
 ): Promise<DownloadResult> {
   const link = await api.downloadLink(repoId, {
     path: target.path,
@@ -230,7 +242,7 @@ export async function downloadFromRepo(
     }
   }
   if (!result || result.status >= 400) return { ok: false, message: '파일을 받지 못했습니다.' };
-  return deliver(new File(result.uri), folder);
+  return deliver(new File(result.uri), folder, job);
 }
 
 /**
@@ -238,10 +250,10 @@ export async function downloadFromRepo(
  * - 안드로이드: 고른 저장 폴더에 넣는다(설정에서 바꿈). 공유 시트는 "받기"가 아니라 "보내기"라 쓰지 않는다.
  * - iOS: 공유 시트("파일에 저장").
  */
-async function deliver(cached: File, folder: Directory | null): Promise<DownloadResult> {
+async function deliver(cached: File, folder: Directory | null, job: SaveJob): Promise<DownloadResult> {
   if (folder) {
     try {
-      const name = await saveIntoFolder(cached, folder);
+      const name = await saveIntoFolder(cached, job.slotFor(folder));
       return { ok: true, message: `${saveFolderLabel(folder)} 폴더에 ${name} 을(를) 저장했습니다.` };
     } catch {
       await forgetSaveFolder();
@@ -290,5 +302,5 @@ export async function downloadFile(url: string, fileName: string): Promise<Downl
     headers: authHeaders(),
     idempotent: true,
   });
-  return deliver(saved, folder);
+  return deliver(saved, folder, startSaveJob());
 }
