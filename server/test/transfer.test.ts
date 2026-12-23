@@ -412,6 +412,34 @@ describe('이어받기와 다운로드 링크', () => {
     assert.equal((await link(owner, { path: '없는폴더', archive: true })).statusCode, 404);
   });
 
+  it('zip 에 담던 파일을 못 읽어도 그 응답만 끊기고 서버는 산다', async (t) => {
+    const url = (await link(viewer, { path: '문서', archive: true })).json().url;
+    const missing = 'f'.repeat(64);
+    const original = h.ctx.blobs.createReadStream.bind(h.ctx.blobs);
+    t.mock.method(h.ctx.blobs, 'createReadStream', () => original(missing));
+    // 듣는 곳 없는 'error' 는 uncaughtException 이 되어 이 시험을 실패시킨다.
+    await h.app.inject({ method: 'GET', url }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal((await h.app.inject({ method: 'GET', url: '/api/health' })).statusCode, 200);
+  });
+
+  it('zip 을 받지 않고 끊으면(HEAD) 읽던 파일을 닫는다', async (t) => {
+    const url = (await link(viewer, { path: '문서', archive: true })).json().url;
+    const opened: { destroyed: boolean }[] = [];
+    const original = h.ctx.blobs.createReadStream.bind(h.ctx.blobs);
+    t.mock.method(h.ctx.blobs, 'createReadStream', (...args: Parameters<typeof original>) => {
+      // 첫 조각만 읽고 멈춰 있게 — 작은 파일은 끊기 전에 다 읽혀 저절로 닫힌다.
+      const stream = original(...args);
+      stream.pipe = ((dest: unknown) => dest) as typeof stream.pipe;
+      opened.push(stream);
+      return stream;
+    });
+    await h.app.inject({ method: 'HEAD', url });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(opened.length > 0);
+    assert.ok(opened.every((s) => s.destroyed));
+  });
+
   it('끝이 시작보다 앞선 Range 는 무시하고 전체를 준다, 빈 파일의 구간은 416', async () => {
     const reversed = await raw({ range: 'bytes=5-2' });
     assert.equal(reversed.statusCode, 200);

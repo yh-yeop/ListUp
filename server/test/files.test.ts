@@ -213,6 +213,50 @@ describe('저장소와 파일', () => {
     assert.equal(read.body, 'c');
   });
 
+  it('같은 이름이 겹겹인 폴더를 한 단계 올려도 파일을 잃지 않는다', async () => {
+    // 목록은 경로순이라 `n/n/n/x.txt` 가 먼저 옮겨지고, 그 새 자리가 아직 안 옮긴 `n/n/x.txt` 의 옛 자리다.
+    await uploadFile(h.app, owner, repoId, 'n/n/n/x.txt', '안쪽');
+    await uploadFile(h.app, owner, repoId, 'n/n/x.txt', '바깥쪽');
+    const res = await h.app.inject({
+      method: 'POST',
+      url: `/api/repos/${repoId}/files/move`,
+      headers: auth(owner),
+      payload: { from: 'n/n', to: 'n' },
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().moved, 2);
+    const read = async (path: string) =>
+      (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/repos/${repoId}/raw?path=${encodeURIComponent(path)}`,
+          headers: auth(owner),
+        })
+      ).body;
+    assert.equal(await read('n/x.txt'), '바깥쪽');
+    assert.equal(await read('n/n/x.txt'), '안쪽');
+  });
+
+  it('옮긴 뒤 경로가 한도(24단계·512자)를 넘으면 400 이고 그대로 둔다', async () => {
+    const deep = ['깊이', ...Array.from({ length: 19 }, (_, i) => `d${i}`), 'x.txt'].join('/');
+    assert.equal((await uploadFile(h.app, owner, repoId, deep, 'x')).statusCode, 201);
+    const move = (to: string) =>
+      h.app.inject({
+        method: 'POST',
+        url: `/api/repos/${repoId}/files/move`,
+        headers: auth(owner),
+        payload: { from: '깊이', to },
+      });
+    assert.equal((await move('a/b/c/d/e/깊이')).statusCode, 400);
+    assert.equal((await move(`${'가'.repeat(200)}/${'나'.repeat(200)}/${'다'.repeat(100)}`)).statusCode, 400);
+    const read = await h.app.inject({
+      method: 'GET',
+      url: `/api/repos/${repoId}/raw?path=${encodeURIComponent(deep)}`,
+      headers: auth(owner),
+    });
+    assert.equal(read.body, 'x');
+  });
+
   it('한도를 넘는 파일은 413 이고 아무것도 커밋되지 않는다', async () => {
     const before = await h.app.inject({ method: 'GET', url: `/api/repos/${repoId}`, headers: auth(owner) });
     const headBefore = before.json().repo.headSnapshotId;
@@ -346,6 +390,7 @@ describe('저장소와 파일', () => {
     const res = await uploadFile(h.app, owner, repoId, '겹침/폴더', '파일');
     assert.equal(res.statusCode, 409);
     assert.match(res.json().error.message, /같은 이름의 폴더가 이미 있습니다/);
+    assert.deepEqual(res.json().error.details.conflicts, ['겹침/폴더']);
   });
 
   it('이동할 때도 파일과 폴더 이름이 겹치면 거부한다', async () => {
@@ -366,6 +411,7 @@ describe('저장소와 파일', () => {
     const underFile = await move('겹침/폴더', '겹침/이름/하위');
     assert.equal(underFile.statusCode, 409);
     assert.match(underFile.json().error.message, /상위 경로에 파일이 있습니다/);
+    assert.deepEqual(underFile.json().error.details.conflicts, ['겹침/이름/하위/안.txt']);
 
     // 폴더의 유일한 파일을 폴더 이름 자리로 옮기면 폴더가 사라지므로 겹치지 않는다.
     const collapse = await move('겹침/폴더/안.txt', '겹침/폴더');

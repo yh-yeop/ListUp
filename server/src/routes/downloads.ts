@@ -111,18 +111,30 @@ async function sendArchive(
   // zip 안에서는 폴더 이름(저장소 전체면 저장소 이름)을 맨 위 폴더로 둔다 — 풀었을 때 흩어지지 않게.
   const rootName = (dir === '' ? repoName : baseName(dir)).replace(/[\\/:*?"<>|]/g, '_') || 'listup';
   const zip = new yazl.ZipFile();
+  const output = new PassThrough();
+  // 담는 중에 파일을 못 읽거나(디스크 오류·잠금) 크기가 기록과 다르면 이 응답만 끊는다. yazl 은 파일 스트림의 오류를
+  // 듣지 않고 자기 오류는 ZipFile 로 내보내므로, 듣는 곳이 없으면 처리되지 않은 'error' 로 서버 전체가 꺼진다.
+  const fail = (err: unknown) => output.destroy(err instanceof Error ? err : new Error(String(err)));
+  zip.on('error', fail);
+  output.on('error', (err) => reply.log.warn({ err }, 'zip 보내기 실패'));
+  let current: ReturnType<typeof ctx.blobs.createReadStream> | null = null;
+  // 받는 쪽이 도중에 끊으면(HEAD 포함) 읽던 파일도 닫는다 — 안 닫으면 끊을 때마다 파일 핸들이 하나씩 남는다.
+  output.on('close', () => current?.destroy());
   for (const entry of entries) {
     const inner = `${rootName}/${entry.path.slice(prefix.length)}`;
     zip.addReadStreamLazy(
       inner,
       { size: entry.size, compress: false, mtime: new Date(entry.updated_at) },
-      (cb) => cb(null, ctx.blobs.createReadStream(entry.blob_hash)),
+      (cb) => {
+        current = ctx.blobs.createReadStream(entry.blob_hash);
+        current.on('error', fail);
+        cb(null, current);
+      },
     );
   }
 
-  const output = new PassThrough();
   zip.outputStream.pipe(output);
-  zip.outputStream.on('error', (err) => output.destroy(err as Error));
+  zip.outputStream.on('error', fail);
   let totalSize = -1;
   zip.end({ forceZip64Format: false, comment: '' }, ((size: number) => {
     totalSize = size;

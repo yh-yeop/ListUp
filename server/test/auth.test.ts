@@ -170,6 +170,19 @@ describe('회원가입 / 로그인 API', () => {
     assert.equal(second.json().error.message, '이미 쓰고 있는 아이디입니다.');
   });
 
+  it('같은 아이디로 동시에 가입하면 하나만 되고 나머지는 409 다 (500 이 아니라)', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        h.app.inject({
+          method: 'POST',
+          url: '/api/auth/signup',
+          payload: { email: 'same-time', password: 'password1234', displayName: '동시' },
+        }),
+      ),
+    );
+    assert.deepEqual(results.map((res) => res.statusCode).sort(), [201, 409, 409, 409]);
+  });
+
   it('같은 이메일로 두 번 가입할 수 없다', async () => {
     const payload = { email: 'dup@example.com', password: 'password1234', displayName: '중복' };
     assert.equal((await h.app.inject({ method: 'POST', url: '/api/auth/signup', payload })).statusCode, 201);

@@ -110,10 +110,16 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
       created_at: Date.now(),
       token_epoch: 0,
     };
-    db.prepare(
-      `INSERT INTO users (id, email, password_hash, display_name, created_at)
-       VALUES (@id, @email, @password_hash, @display_name, @created_at)`,
-    ).run(row);
+    try {
+      db.prepare(
+        `INSERT INTO users (id, email, password_hash, display_name, created_at)
+         VALUES (@id, @email, @password_hash, @display_name, @created_at)`,
+      ).run(row);
+    } catch (err) {
+      // 위의 확인 뒤 해시를 기다리는 동안 같은 아이디가 먼저 가입했을 수 있다(버튼 두 번 누르기 등) — 500 이 아니라 409.
+      if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') throw conflict('이미 쓰고 있는 아이디입니다.');
+      throw err;
+    }
 
     return reply.code(201).send({
       token: issueToken(row.id, config.authSecret, config.tokenTtlMs, row.token_epoch),

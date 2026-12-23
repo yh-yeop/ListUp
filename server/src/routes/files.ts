@@ -4,6 +4,7 @@ import {
   MAX_FILES_PER_REPO,
   MAX_NAME_LENGTH,
   MAX_PATH_LENGTH,
+  MAX_PATH_SEGMENTS,
   baseName,
   normalizeDirPath,
   normalizePath,
@@ -44,6 +45,8 @@ export function assertNoPathConflict(manifest: Map<string, EntryRow>, filePath: 
     clash.startsWith(`${filePath}/`)
       ? `같은 이름의 폴더가 이미 있습니다: ${filePath}`
       : `상위 경로에 파일이 있습니다: ${clash}`,
+    // 제안의 이름 충돌과 같은 모양 — 넣으려던 쪽 경로.
+    { conflicts: [filePath] },
   );
 }
 
@@ -368,17 +371,26 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
       const remaining = new Map(manifest);
       for (const move of moves) remaining.delete(move.from);
       for (const move of moves) {
-        if (remaining.has(move.to)) throw conflict(`이미 존재하는 경로입니다: ${move.to}`);
+        // 폴더를 옮기면 그 아래 경로도 함께 길어진다. 한도를 넘긴 채 저장하면 그 파일은 받기·지우기·이름 바꾸기가
+        // 모두 400(normalizePath) 이 되어 목록에만 남는다.
+        if (move.to.length > MAX_PATH_LENGTH || move.to.split('/').length > MAX_PATH_SEGMENTS) {
+          throw badRequest(`옮기면 경로가 너무 길거나 깊어집니다: ${move.to}`);
+        }
+        if (remaining.has(move.to)) {
+          throw conflict(`이미 존재하는 경로입니다: ${move.to}`, { conflicts: [move.to] });
+        }
         assertNoPathConflict(remaining, move.to);
       }
 
-      for (const move of moves) {
-        const entry = manifest.get(move.from)!;
-        manifest.delete(move.from);
-        manifest.set(move.to, {
+      // 옛 경로를 모두 뺀 다음에 새 경로를 넣는다. 하나씩 빼고 넣으면, 새 경로가 아직 옮기지 않은 파일의 옛 경로와
+      // 같을 때(`a/a` → `a`: `a/a/a/x` 의 새 자리가 `a/a/x`) 그 파일을 덮어써 잃는다.
+      const moved = moves.map((move) => ({ to: move.to, entry: manifest.get(move.from)! }));
+      for (const move of moves) manifest.delete(move.from);
+      for (const { to: movedTo, entry } of moved) {
+        manifest.set(movedTo, {
           ...entry,
-          path: move.to,
-          mime_type: mimeForPath(move.to),
+          path: movedTo,
+          mime_type: mimeForPath(movedTo),
           updated_at: now,
         });
       }

@@ -73,7 +73,11 @@ export async function collectGarbage(ctx: AppContext, minAgeMs: number): Promise
     });
     purge(candidates);
 
+    // 파일을 하나씩 지우는 동안 같은 내용이 다시 올라올 수 있다. 업로드는 이미 있는 파일을 그대로 쓰므로(storage.ts
+    // moveIntoPlace) 그때 지우면 기록만 있고 내용이 없는 파일이 된다 — 지우기 직전에 기록이 되살아났는지 본다.
+    const revived = db.prepare<[string], { ok: number }>(`SELECT 1 AS ok FROM blobs WHERE hash = ?`);
     for (const row of candidates) {
+      if (revived.get(row.hash)) continue;
       try {
         await blobs.remove(row.hash);
         result.removed += 1;
