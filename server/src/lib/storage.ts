@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
-import { tooLarge } from './errors.ts';
+import { badRequest, conflict, tooLarge } from './errors.ts';
 
 export interface StoredBlob {
   hash: string;
@@ -25,6 +25,33 @@ export interface CompletedSession extends StagedBlob {
 }
 
 /**
+ * 보내는 쪽이 멈춘 스트림을 끊는다 — 폰이 와이파이에서 LTE 로 넘어가면 옛 연결은 끊겼다는 신호 없이 열린 채로 남아,
+ * 그 요청이 쥔 세션 잠금 때문에 새 연결의 재시도가 모두 409 가 된다. 다음 바이트를 **기다리는 동안만** 잰다 — 디스크가
+ * 느려 우리가 안 읽는 시간은 보내는 쪽 탓이 아니다.
+ */
+function watchIdle(stream: Readable, idleMs: number): { chunks: AsyncIterable<Buffer>; stalled: () => boolean } {
+  let stalled = false;
+  const chunks = async function* () {
+    const wait = () =>
+      setTimeout(() => {
+        stalled = true;
+        stream.destroy();
+      }, idleMs);
+    let timer = wait();
+    try {
+      for await (const chunk of stream) {
+        clearTimeout(timer);
+        yield chunk as Buffer;
+        timer = wait();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return { chunks: chunks(), stalled: () => stalled };
+}
+
+/**
  * 콘텐츠 주소 파일 저장소.
  * 경로는 `<root>/ab/cd/<hash>` — 한 디렉터리에 파일이 몰리지 않게 두 단계로 쪼갠다.
  * 같은 내용은 한 번만 저장되므로, 저장소를 옮겨도 실제 바이트는 중복되지 않는다.
@@ -36,6 +63,9 @@ export class BlobStore {
    * 다시 켜거나 순서가 어긋나면 비고, 그때는 completeSession 이 전체를 다시 읽는다.
    */
   private readonly hashers = new Map<string, { hasher: Hash; bytes: number }>();
+
+  /** 받는 중에 이만큼 한 바이트도 안 오면 그 요청을 끊는다(ms). 시험에서 줄인다. */
+  receiveIdleMs = 30_000;
 
   /** 방금 `place` 가 임시 파일을 옮겨 놓은 것 — 트랜잭션이 커밋에 실패하면 `unplace` 가 되돌린다. */
   private readonly moved = new WeakSet<StagedBlob>();
@@ -73,8 +103,9 @@ export class BlobStore {
     const limitError = () =>
       tooLarge(`파일이 너무 큽니다. 최대 ${Math.floor(maxBytes / 1024 / 1024)}MB.`);
 
-    const counter = async function* (source: AsyncIterable<Buffer>) {
-      for await (const chunk of source) {
+    const incoming = watchIdle(stream, this.receiveIdleMs);
+    const counter = async function* () {
+      for await (const chunk of incoming.chunks) {
         size += chunk.length;
         if (size > maxBytes) {
           overflow = true;
@@ -97,6 +128,7 @@ export class BlobStore {
     } catch (err) {
       await fsp.rm(tmpPath, { force: true });
       if (overflow) throw limitError();
+      if (incoming.stalled()) throw badRequest('파일을 보내던 연결이 멈춰 받기를 그만뒀습니다. 다시 올려 주세요.');
       throw err;
     }
 
@@ -161,8 +193,9 @@ export class BlobStore {
     const trial = entry && entry.bytes === offset ? entry.hasher.copy() : null;
     if (!trial) this.hashers.delete(id);
     let received = 0;
-    const counter = async function* (source: AsyncIterable<Buffer>) {
-      for await (const chunk of source) {
+    const incoming = watchIdle(stream, this.receiveIdleMs);
+    const counter = async function* () {
+      for await (const chunk of incoming.chunks) {
         received += chunk.length;
         if (received > maxBytes) throw tooLarge('조각이 너무 큽니다.');
         trial?.update(chunk);
@@ -174,6 +207,7 @@ export class BlobStore {
     } catch (err) {
       // 반쯤 쓴 조각은 버린다 — 다음 요청이 같은 offset 에서 다시 보낸다. 해시는 이전 상태 그대로.
       await fsp.truncate(filePath, offset).catch(() => {});
+      if (incoming.stalled()) throw conflict('조각을 보내던 연결이 멈춰 받기를 그만뒀습니다.', { received: offset });
       throw err;
     }
     if (trial) this.hashers.set(id, { hasher: trial, bytes: offset + received });
