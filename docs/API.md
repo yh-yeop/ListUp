@@ -256,7 +256,7 @@ npm run reset-password -- --find 홍  # 아이디를 잊은 사람 — 이름·�
 
 | 메서드 | 경로 | 최소 권한 | 설명 |
 | --- | --- | --- | --- |
-| GET | `/repos/:repoId/files?path=&snapshot=&recursive=` | viewer | 폴더 목록 → `{tree: {path, snapshotId, dirs, files}}`. `snapshot` 을 주면 과거 시점, `recursive=1` 이면 하위 폴더 파일까지 모두 `tree.files` 에(`tree.dirs` 는 비고 `tree.recursive: true`). 없는 폴더는 `404` 가 아니라 빈 목록 |
+| GET | `/repos/:repoId/files?path=&snapshot=&recursive=` | viewer | 폴더 목록 → `{tree: {path, snapshotId, dirs, files}}`. `snapshot` 을 주면 과거 시점, `recursive=1` 이면 하위 폴더 파일까지 모두 `tree.files` 에(`tree.dirs` 는 비고 `tree.recursive: true`). 없는 폴더는 `404` 가 아니라 빈 목록. 약한 `ETag` 가 붙고 `If-None-Match` 가 맞으면 본문 없는 `304`(아래 *다운로드* 의 캐시) |
 | POST | `/repos/:repoId/files?path=` | editor | multipart 업로드 = 직접 커밋 → `{file, snapshotId, unchanged}` (201, 아래). `path` 를 빼면 올린 파일 이름으로 |
 | POST | `/repos/:repoId/files/commit` | editor | `{changes:[{path, blobHash\|null, expect?}], message?}` — 여러 파일을 스냅샷 하나로 (201, 아래). `blobHash` 는 이 저장소에 올렸거나 **이력에 있던** 내용이면 된다 — 되돌리기는 버전·휴지통의 `blobHash` 로 다시 올리지 않고 커밋한다(제안도 같다) |
 | DELETE | `/repos/:repoId/files?path=` | editor | 파일 또는 폴더 삭제 → `{removed: [경로…], snapshotId}`. 없으면 `404` |
@@ -370,7 +370,8 @@ POST /api/repos/:repoId/files/commit
 캐시: 응답에 항상 `ETag: "<blobHash>"` 가 붙습니다. `snapshot` 없이 현재 파일을 받으면
 `Cache-Control: private, no-cache` 라 브라우저가 매번 `If-None-Match` 로 확인하고(내용이 같으면
 `304`), `snapshot` 을 지정하면 그 시점의 내용은 바뀌지 않으므로 `immutable` 로 오래 캐시합니다.
-제안 파일(`/proposals/:id/raw`)도 `immutable` 입니다. 폴더 zip 에는 `ETag` 가 없고 `no-store` 입니다.
+폴더 목록(`/files`)도 `private, no-cache` 와 약한 `ETag`(스냅샷·폴더·`recursive` 로 정해짐)를 줘, 커밋이 없었으면
+서버가 목록을 만들지 않고 `304` 로 답합니다. 제안 파일(`/proposals/:id/raw`)도 `immutable` 입니다. 폴더 zip 에는 `ETag` 가 없고 `no-store` 입니다.
 
 **이어받기.** `Accept-Ranges: bytes` 이고 단일 구간 `Range` 를 주면 `206`, 범위를 벗어나면 `416` 입니다.
 `If-Range` 에 ETag 를 주면 그 사이 파일이 바뀐 경우 전체(`200`)를 줍니다.

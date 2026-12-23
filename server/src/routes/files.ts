@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -11,6 +12,7 @@ import {
   normalizePath,
 } from '@listup/shared';
 import type { AppContext } from '../context.ts';
+import { addVary } from '../lib/compress.ts';
 import { badRequest, conflict, notFound } from '../lib/errors.ts';
 import { DEFAULT_MIME, isInlineSafe, mimeForPath } from '../lib/mime.ts';
 import { body, optionalString, queryString, requireUser, requiredString } from '../lib/request.ts';
@@ -72,7 +74,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
   const { db, blobs, config } = ctx;
 
   /** 디렉터리 목록. `snapshot` 을 주면 과거 시점을, `recursive=1` 이면 하위 폴더의 파일까지 모두. */
-  app.get('/repos/:repoId/files', async (req) => {
+  app.get('/repos/:repoId/files', async (req, reply) => {
     const user = requireUser(req);
     const { repoId } = req.params as { repoId: string };
     const { repo } = requireAccess(db, repoId, user.id, 'viewer');
@@ -87,7 +89,20 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
       snapshotId = requested;
     }
 
-    return { tree: listTree(db, snapshotId, dirPath, { recursive: queryString(req, 'recursive') === '1' }) };
+    const recursive = queryString(req, 'recursive') === '1';
+    // 스냅샷은 바뀌지 않으므로 같은 스냅샷·폴더면 목록도 같다. 바뀐 것이 없으면 목록을 만들지도 보내지도 않는다 —
+    // 파일이 수천 개인 저장소의 전체 목록은 1MB 남짓인데 앱은 화면을 열 때마다 받는다.
+    const tag = listingTag(snapshotId, dirPath, recursive);
+    // 압축 여부로 바이트가 달라질 수 있어(lib/compress.ts) 약한 태그다.
+    const cacheable = () => reply.header('ETag', `W/"${tag}"`).header('Cache-Control', 'private, no-cache');
+    if (etagMatches(req.headers['if-none-match'], tag)) {
+      // 304 도 200 과 같은 Vary 를 준다 — 브라우저가 저장해 둔 응답의 헤더를 이것으로 갈아 끼운다.
+      addVary(reply);
+      return cacheable().code(304).send();
+    }
+    const tree = listTree(db, snapshotId, dirPath, { recursive });
+    cacheable();
+    return { tree };
   });
 
   /**
@@ -488,12 +503,21 @@ export interface SendBlobOptions {
   cache: 'immutable' | 'revalidate';
 }
 
-/** If-None-Match 에 이 blob 의 ETag 가 들어 있는지. 약한 태그(W/)와 `*` 도 인정한다. */
-function etagMatches(header: string | undefined, hash: string): boolean {
+/** 폴더 목록의 응답 모양(TreeListing)이나 정렬을 바꾸면 올린다 — 안 올리면 앱이 옛 모양을 계속 쓴다. */
+const LISTING_FORMAT = 1;
+
+/** 폴더 목록의 ETag. 경로는 한글일 수 있어 헤더에 그대로 못 넣으므로 해시로. */
+function listingTag(snapshotId: string | null, dirPath: string, recursive: boolean): string {
+  const key = JSON.stringify([LISTING_FORMAT, snapshotId, dirPath, recursive]);
+  return createHash('sha256').update(key).digest('hex').slice(0, 32);
+}
+
+/** If-None-Match 에 이 ETag 가 들어 있는지. 약한 태그(W/)와 `*` 도 인정한다. */
+function etagMatches(header: string | undefined, value: string): boolean {
   if (!header) return false;
   return header.split(',').some((raw) => {
     const tag = raw.trim().replace(/^W\//, '');
-    return tag === '*' || tag === `"${hash}"` || tag === hash;
+    return tag === '*' || tag === `"${value}"` || tag === value;
   });
 }
 

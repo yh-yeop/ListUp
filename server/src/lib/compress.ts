@@ -63,7 +63,7 @@ function headerText(reply: FastifyReply, name: string): string {
 }
 
 /** 캐시가 압축본을 gzip 을 못 푸는 상대에게 주지 않도록. 이미 있는 Vary(cors 의 Origin)는 지킨다. */
-function addVary(reply: FastifyReply): void {
+export function addVary(reply: FastifyReply): void {
   const current = headerText(reply, 'vary');
   if (current === '*' || /(^|,)\s*accept-encoding\s*(,|$)/i.test(current)) return;
   reply.header('Vary', current ? `${current}, Accept-Encoding` : 'Accept-Encoding');
