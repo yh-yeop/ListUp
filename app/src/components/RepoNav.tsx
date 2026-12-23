@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, usePathname } from 'expo-router';
 import { useRef, type ComponentProps } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';

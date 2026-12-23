@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { ROLE_DESCRIPTION, ROLE_LABEL, formatInviteCode, type InvitePreview } from '@listup/shared';

@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { RefreshControl, View } from 'react-native';
 import { formatRelativeTime, type RepoEvent } from '@listup/shared';
