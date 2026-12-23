@@ -58,6 +58,8 @@ export default function InvitesScreen() {
   const [revoking, setRevoking] = useState<string | null>(null);
   /** QR 을 펼친 초대. PC 화면에 띄워 두면 받는 사람이 폰 카메라로 찍어 바로 연다. */
   const [qrFor, setQrFor] = useState<string | null>(null);
+  /** 더 쓸 수 없는 초대를 펼쳤는지. */
+  const [pastOpen, setPastOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const state = useAsync<{ repo: RepoSummary; invites: Invite[] }>(async () => {
@@ -174,6 +176,131 @@ export default function InvitesScreen() {
     }
   }
 
+  const invites = state.data?.invites ?? [];
+  const active = invites.filter((invite) => invite.active);
+  const past = invites.filter((invite) => !invite.active);
+
+  function renderInvite(invite: Invite, index: number) {
+    return (
+      <View key={invite.id}>
+        {index > 0 ? <Divider /> : null}
+        <View
+          style={{
+            padding: spacing.lg,
+            gap: spacing.sm,
+            backgroundColor: invite.id === fresh ? colors.accentSoft : undefined,
+          }}
+        >
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Body
+              style={{
+                fontFamily: monoFont,
+                fontSize: fontSize.lg,
+                letterSpacing: 1,
+              }}
+            >
+              {formatInviteCode(invite.code)}
+            </Body>
+            <Row gap={spacing.sm}>
+              {invite.id === fresh ? <Badge label="방금 만듦" tone="accent" /> : null}
+              <Badge
+                label={invite.active ? '사용 가능' : '사용 불가'}
+                tone={invite.active ? 'success' : 'neutral'}
+              />
+            </Row>
+          </Row>
+
+          <Row gap={spacing.md} wrap>
+            <Caption>{ROLE_LABEL[invite.role]} 권한</Caption>
+            <Caption>
+              {invite.maxUses === null
+                ? `${invite.useCount}명 참여`
+                : `${invite.useCount}/${invite.maxUses}명 참여`}
+            </Caption>
+            <Caption>
+              {invite.revokedAt !== null
+                ? '회수됨'
+                : invite.maxUses !== null && invite.useCount >= invite.maxUses
+                  ? '횟수 모두 사용'
+                  : !invite.active && (invite.expiresAt === null || invite.expiresAt > Date.now())
+                    ? '발급자 권한 없음'
+                    : invite.expiresAt === null
+                      ? '기한 없음'
+                      : invite.expiresAt <= Date.now()
+                        ? '만료됨'
+                        : `${formatDateTime(invite.expiresAt)}까지`}
+            </Caption>
+            <Caption>{formatRelativeTime(invite.createdAt)} 생성</Caption>
+          </Row>
+
+          {invite.active ? (
+            <Caption numberOfLines={1} style={{ fontFamily: monoFont }}>
+              {linkFor(invite)}
+            </Caption>
+          ) : null}
+
+          <Row gap={spacing.sm} wrap>
+            {invite.active ? (
+              <Button
+                label="링크 복사"
+                icon="link-outline"
+                compact
+                onPress={() => void copyLink(invite)}
+              />
+            ) : null}
+            {invite.active && Platform.OS !== 'web' ? (
+              <Button
+                label="공유"
+                icon="share-social-outline"
+                variant="secondary"
+                compact
+                onPress={() => void shareLink(invite)}
+              />
+            ) : null}
+            {invite.active ? (
+              <Button
+                label={qrFor === invite.id ? 'QR 닫기' : 'QR 코드'}
+                icon="qr-code-outline"
+                variant="secondary"
+                compact
+                onPress={() => setQrFor((prev) => (prev === invite.id ? null : invite.id))}
+              />
+            ) : null}
+            {invite.active ? (
+              <Button
+                label="코드 복사"
+                icon="copy-outline"
+                variant="secondary"
+                compact
+                onPress={() => void copy(invite)}
+              />
+            ) : null}
+            {invite.revokedAt === null && canRevoke(invite) ? (
+              <Button
+                label="회수"
+                variant="ghost"
+                compact
+                loading={revoking === invite.id}
+                onPress={() => void revoke(invite)}
+              />
+            ) : null}
+          </Row>
+
+          {invite.active && qrFor === invite.id ? (
+            <View style={{ alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm }}>
+              <QrCode value={linkFor(invite)} label={`${formatInviteCode(invite.code)} 초대 링크 QR 코드`} />
+              <Caption style={{ textAlign: 'center' }}>
+                {localOnly
+                  ? '같은 공유기에 연결된 폰의 카메라로 찍으면 참여 링크가 열립니다.'
+                  : '폰 카메라로 찍으면 참여 링크가 열립니다.'}
+              </Caption>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <Screen
       refreshControl={
@@ -276,135 +403,35 @@ export default function InvitesScreen() {
             />
           </Card>
 
-          {state.data && state.data.invites.length > 0 ? (
-            <Card padded={false} style={{ paddingVertical: spacing.sm }}>
-              {state.data.invites.map((invite, index) => (
-                <View key={invite.id}>
-                  {index > 0 ? <Divider /> : null}
-                  <View
-                    style={{
-                      padding: spacing.lg,
-                      gap: spacing.sm,
-                      backgroundColor: invite.id === fresh ? colors.accentSoft : undefined,
-                    }}
-                  >
-                    <Row style={{ justifyContent: 'space-between' }}>
-                      <Body
-                        style={{
-                          fontFamily: monoFont,
-                          fontSize: fontSize.lg,
-                          letterSpacing: 1,
-                          opacity: invite.active ? 1 : 0.5,
-                        }}
-                      >
-                        {formatInviteCode(invite.code)}
-                      </Body>
-                      <Row gap={spacing.sm}>
-                        {invite.id === fresh ? <Badge label="방금 만듦" tone="accent" /> : null}
-                        <Badge
-                          label={invite.active ? '사용 가능' : '사용 불가'}
-                          tone={invite.active ? 'success' : 'neutral'}
-                        />
-                      </Row>
-                    </Row>
-
-                    <Row gap={spacing.md} wrap>
-                      <Caption>{ROLE_LABEL[invite.role]} 권한</Caption>
-                      <Caption>
-                        {invite.maxUses === null
-                          ? `${invite.useCount}명 참여`
-                          : `${invite.useCount}/${invite.maxUses}명 참여`}
-                      </Caption>
-                      <Caption>
-                        {invite.revokedAt !== null
-                          ? '회수됨'
-                          : invite.maxUses !== null && invite.useCount >= invite.maxUses
-                            ? '횟수 모두 사용'
-                            : !invite.active && (invite.expiresAt === null || invite.expiresAt > Date.now())
-                              ? '발급자 권한 없음'
-                              : invite.expiresAt === null
-                                ? '기한 없음'
-                                : invite.expiresAt <= Date.now()
-                                  ? '만료됨'
-                                  : `${formatDateTime(invite.expiresAt)}까지`}
-                      </Caption>
-                      <Caption>{formatRelativeTime(invite.createdAt)} 생성</Caption>
-                    </Row>
-
-                    {invite.active ? (
-                      <Caption numberOfLines={1} style={{ fontFamily: monoFont }}>
-                        {linkFor(invite)}
-                      </Caption>
-                    ) : null}
-
-                    <Row gap={spacing.sm} wrap>
-                      {invite.active ? (
-                        <Button
-                          label="링크 복사"
-                          icon="link-outline"
-                          compact
-                          onPress={() => void copyLink(invite)}
-                        />
-                      ) : null}
-                      {invite.active && Platform.OS !== 'web' ? (
-                        <Button
-                          label="공유"
-                          icon="share-social-outline"
-                          variant="secondary"
-                          compact
-                          onPress={() => void shareLink(invite)}
-                        />
-                      ) : null}
-                      {invite.active ? (
-                        <Button
-                          label={qrFor === invite.id ? 'QR 닫기' : 'QR 코드'}
-                          icon="qr-code-outline"
-                          variant="secondary"
-                          compact
-                          onPress={() => setQrFor((prev) => (prev === invite.id ? null : invite.id))}
-                        />
-                      ) : null}
-                      <Button
-                        label="코드 복사"
-                        icon="copy-outline"
-                        variant="secondary"
-                        compact
-                        onPress={() => void copy(invite)}
-                      />
-                      {invite.revokedAt === null && canRevoke(invite) ? (
-                        <Button
-                          label="회수"
-                          variant="ghost"
-                          compact
-                          loading={revoking === invite.id}
-                          onPress={() => void revoke(invite)}
-                        />
-                      ) : null}
-                    </Row>
-
-                    {invite.active && qrFor === invite.id ? (
-                      <View style={{ alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm }}>
-                        <QrCode value={linkFor(invite)} label={`${formatInviteCode(invite.code)} 초대 링크 QR 코드`} />
-                        <Caption style={{ textAlign: 'center' }}>
-                          {localOnly
-                            ? '같은 공유기에 연결된 폰의 카메라로 찍으면 참여 링크가 열립니다.'
-                            : '폰 카메라로 찍으면 참여 링크가 열립니다.'}
-                        </Caption>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              ))}
-            </Card>
+          {active.length > 0 ? (
+            <Card padded={false} style={{ paddingVertical: spacing.sm }}>{active.map(renderInvite)}</Card>
           ) : (
             <Card>
               <EmptyState
                 icon="key-outline"
-                title="아직 만든 초대가 없습니다"
+                title={past.length > 0 ? '지금 쓸 수 있는 초대가 없습니다' : '아직 만든 초대가 없습니다'}
                 description="초대 코드를 만들어 전달하면, 받은 사람이 코드를 입력해 이 저장소에 참여할 수 있습니다."
               />
             </Card>
           )}
+
+          {/* 더 쓸 수 없는 초대는 쌓이기만 한다 — 쓸 수 있는 것을 가리지 않게 접어 두고, 언제 왜 끝났는지는 펼쳐서 본다. */}
+          {past.length > 0 ? (
+            <View style={{ gap: spacing.sm }}>
+              <Button
+                label={`지난 초대 ${past.length}개`}
+                accessibilityLabel={`지난 초대 ${past.length}개 ${pastOpen ? '접기' : '펼치기'}`}
+                icon={pastOpen ? 'chevron-up' : 'chevron-down'}
+                variant="ghost"
+                compact
+                expanded={pastOpen}
+                onPress={() => setPastOpen((prev) => !prev)}
+              />
+              {pastOpen ? (
+                <Card padded={false} style={{ paddingVertical: spacing.sm }}>{past.map(renderInvite)}</Card>
+              ) : null}
+            </View>
+          ) : null}
         </>
       )}
     </Screen>

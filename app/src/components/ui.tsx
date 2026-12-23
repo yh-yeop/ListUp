@@ -167,6 +167,7 @@ export function Button({
   compact,
   style,
   accessibilityLabel,
+  expanded,
 }: {
   label: string;
   onPress?: () => void;
@@ -179,6 +180,8 @@ export function Button({
   style?: StyleProp<ViewStyle>;
   /** 화면 글자보다 자세한 이름(예: 목록 행의 "a.txt 삭제"). 보이는 글자를 담아야 한다. 없으면 label. */
   accessibilityLabel?: string;
+  /** 펼치기 버튼이면 지금 펼쳐졌는지. */
+  expanded?: boolean;
 }) {
   const { colors } = useTheme();
   const isDisabled = disabled || loading;
@@ -198,6 +201,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: !!isDisabled, busy: !!loading }}
+      aria-expanded={expanded}
       style={({ pressed }) => [
         {
           backgroundColor: tone.bg,
