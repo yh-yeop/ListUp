@@ -74,6 +74,14 @@ export function invertChanges(changes: ExpectedChange[]): ExpectedChange[] {
 export const EXPECT_API_LEVEL = 7;
 
 /**
+ * 올리기 커밋에 `expect` 를 붙일지 — 무시하는 줄 아는 옛 서버에는 보내지 않는다(그런 서버는 커밋 본문 한도가 1MB 라, 파일
+ * 수천 개에 해시를 하나씩 더 붙이면 넘칠 수 있다). 수준을 모르면 붙인다 — 지키는 쪽이 낫고, 모르는 서버는 무시한다.
+ */
+export function wantsExpect(apiLevel: number | null): boolean {
+  return apiLevel === null || apiLevel >= EXPECT_API_LEVEL;
+}
+
+/**
  * 「되돌리기」를 줄지 — 되돌리기 커밋은 `expect` 덕에 그 사이 바뀐 파일을 덮지 않는다. `expect` 를 무시하는 옛 서버(수준 6 이하)에서는
  * 그 사이 생긴 같은 이름 파일을 덮거나 옮긴 뒤 고친 새 버전을 지울 수 있으니 버튼을 주지 않는다(휴지통은 그대로). 수준을 모르면
  * (health 에 닿지 못함) 주지 않는다.

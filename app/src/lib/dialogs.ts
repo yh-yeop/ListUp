@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { Alert, Platform } from 'react-native';
 import { isConnectionProblem } from './connection-error';
+import { describeStale } from './pure/bulk-move';
 import { showToast, type ToastAction, type ToastTone } from './toast';
 
 /**
@@ -11,9 +12,11 @@ export function confirmAction(options: {
   title: string;
   message?: string;
   confirmLabel?: string;
+  /** 네이티브의 왼쪽 버튼 글자. 웹의 confirm 은 늘 「취소」라, 뜻이 다르면 message 에 적는다. */
+  cancelLabel?: string;
   destructive?: boolean;
 }): Promise<boolean> {
-  const { title, message, confirmLabel = '확인', destructive } = options;
+  const { title, message, confirmLabel = '확인', cancelLabel = '취소', destructive } = options;
 
   if (Platform.OS === 'web') {
     const text = message ? `${title}\n\n${message}` : title;
@@ -24,7 +27,7 @@ export function confirmAction(options: {
 
   return new Promise((resolve) => {
     Alert.alert(title, message, [
-      { text: '취소', style: 'cancel', onPress: () => resolve(false) },
+      { text: cancelLabel, style: 'cancel', onPress: () => resolve(false) },
       {
         text: confirmLabel,
         style: destructive ? 'destructive' : 'default',
@@ -32,6 +35,23 @@ export function confirmAction(options: {
       },
     ]);
   });
+}
+
+/**
+ * 올리는 사이 다른 사람이 바꾼 파일을 어떻게 할지 — 덮어쓰거나, 그 파일만 빼고 나머지를 반영한다. 파일은 이미 다 올라가
+ * 있어 어느 쪽이든 다시 보내지 않는다.
+ */
+export async function askStaleUpload(paths: string[]): Promise<'overwrite' | 'skip'> {
+  const overwrite = await confirmAction({
+    title: '올리는 사이 다른 사람이 바꾼 파일이 있습니다',
+    message:
+      `${describeStale({ stale: paths }, 5) ?? ''}\n\n` +
+      '덮어써도 그 사람의 버전은 변경 이력에 남습니다.' +
+      (Platform.OS === 'web' ? '\n「확인」은 내 파일로 덮어쓰기, 「취소」는 이 파일만 빼고 나머지를 반영합니다.' : ''),
+    confirmLabel: '덮어쓰기',
+    cancelLabel: '이 파일은 빼기',
+  });
+  return overwrite ? 'overwrite' : 'skip';
 }
 
 /**

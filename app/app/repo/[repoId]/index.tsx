@@ -34,7 +34,7 @@ import { InboxNotes } from '../../../src/components/InboxNotes';
 import { Breadcrumb, RepoNav } from '../../../src/components/RepoNav';
 import { SearchResults } from '../../../src/components/SearchResults';
 import { ApiError, api, getServerLimits, type UploadSource } from '../../../src/api/client';
-import { confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
+import { askStaleUpload, confirmAction, notify, notifyError, notifySuccess, notifyWithAction } from '../../../src/lib/dialogs';
 import { hasPendingShare, takePendingShare } from '../../../src/lib/share-inbox';
 import { previewKind } from '../../../src/lib/pure/preview';
 import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
@@ -54,7 +54,14 @@ import {
 import { advanceSeen, recordOwnUploads } from '../../../src/lib/pure/inbox-seen';
 import { localFolderSupported } from '../../../src/lib/local-folder';
 import { MAX_FAILURES_SHOWN, describeCommitFailure, describeUploadOutcome } from '../../../src/lib/pure/transfer-report';
-import { canUndoByCommit, describeStale, invertChanges, planBulkMove, type ExpectedChange } from '../../../src/lib/pure/bulk-move';
+import {
+  canUndoByCommit,
+  describeStale,
+  invertChanges,
+  planBulkMove,
+  wantsExpect,
+  type ExpectedChange,
+} from '../../../src/lib/pure/bulk-move';
 import {
   TRUNCATED_NOTE,
   checkUploadPlan,
@@ -65,6 +72,8 @@ import {
 import {
   CommitFailed,
   isAbandoned,
+  knownHashes,
+  overwritesOf,
   remoteFilesOf,
   splitUnchanged,
   uploadAndCommit,
@@ -569,9 +578,10 @@ export default function RepoFilesScreen() {
   /**
    * 조각으로 나눠 올리고 커밋 하나로 반영한 뒤, 결과를 알려 준다. 올리기는 전송 스토어가 맡아 이 화면을
    * 떠나도 이어지므로, 끝난 뒤에는 토스트만 띄운다(목록은 finishedSeq 로 다시 읽는다). 시작은 동기로 일어나
-   * 부른 쪽이 기다리지 않아도 바로 버튼이 막힌다.
+   * 부른 쪽이 기다리지 않아도 바로 버튼이 막힌다. known 은 올리기로 할 때 본 저장소의 내용(경로 → 해시) — 올리는 사이
+   * 다른 사람이 바꾼 파일을 말없이 덮지 않는다.
    */
-  async function runUpload(items: UploadItem[]) {
+  async function runUpload(items: UploadItem[], known: ReadonlyMap<string, string> | null) {
     try {
       const handle = runTransfer({
         kind: 'upload',
@@ -579,7 +589,7 @@ export default function RepoFilesScreen() {
         label: '올리는 중',
         cancelMessage: '올리던 파일은 끊고, 그때까지 다 올린 파일만 저장소에 반영합니다.',
         totalFiles: items.length,
-        task: (report, signal) => uploadAndCommit(repoId, items, report, signal, { known: null, askStale: async () => 'skip' }),
+        task: (report, signal) => uploadAndCommit(repoId, items, report, signal, { known, askStale: askStaleUpload }),
       });
       const result = await handle.promise;
       // 서버를 바꿨거나 로그아웃해 그만뒀다 — 스토어가 이미 알렸다.
@@ -602,6 +612,7 @@ export default function RepoFilesScreen() {
         cancelled: result.cancelled,
         offline: result.offline,
         commit: result.commit,
+        leftOut: result.leftOut,
       });
       if (notice) notify(notice.title, notice.message, notice.tone);
     } catch (err) {
@@ -645,7 +656,11 @@ export default function RepoFilesScreen() {
       if (usable.length === 0) return;
 
       // 이미 올라가 있는 그대로인 파일은 건너뛴다.
-      const { changed, unchanged } = splitUnchanged(usable, remoteFilesOf(tree?.files ?? []));
+      // 화면의 목록은 연 때의 것이다 — 그 뒤 다른 사람이 올린 파일을 묻지 않고 덮거나 「이미 올라가 있음」으로 건너뛰지 않게
+      // 방금 받은 목록으로 본다. 못 받았으면 화면의 것으로.
+      const listed = whole ?? tree?.files ?? [];
+      const known = knownHashes(listed);
+      const { changed, unchanged } = splitUnchanged(usable, remoteFilesOf(listed));
       if (changed.length === 0) {
         notify('모두 이미 올라가 있습니다.', '같은 크기의 같은 파일이 저장소에 있어 건너뛰었습니다.');
         return;
@@ -653,8 +668,7 @@ export default function RepoFilesScreen() {
       if (!passesUploadCheck(changed, whole, limits.maxRepoBytes)) return;
 
       // 현재 폴더에 같은 이름이 있으면 올리기 전에 한 번에 묻는다. 취소하면 아무것도 올리지 않는다.
-      const existing = new Set((tree?.files ?? []).map((file) => file.name.normalize('NFC')));
-      const overwrites = changed.filter((item) => existing.has(item.source.name.normalize('NFC')));
+      const overwrites = overwritesOf(changed, known);
       if (overwrites.length > 0) {
         const ok = await confirmAction({
           title: '같은 이름의 파일이 있습니다. 덮어쓸까요?',
@@ -665,7 +679,7 @@ export default function RepoFilesScreen() {
       }
 
       if (unchanged.length > 0) notify(`${unchanged.length}개는 이미 올라가 있어 건너뜁니다.`);
-      void runUpload(changed);
+      void runUpload(changed, wantsExpect(limits.apiLevel) ? known : null);
     } finally {
       setPreparing(false);
     }
@@ -710,8 +724,11 @@ export default function RepoFilesScreen() {
       // 멈췄다가 같은 폴더를 다시 올리면, 이미 올라간 그대로인 파일은 다시 보내지 않는다.
       // 전체 목록을 받았으면 그것으로(경로가 저장소 전체 기준이라 그대로 견준다), 아니면 그 폴더만 따로 훑는다.
       let remote: RemoteFiles = new Map();
+      let known: Map<string, string> | null = null;
       try {
-        remote = remoteFilesOf(whole ?? (await listRepoFolder(repoId, path ? `${path}/${folderName}` : folderName)));
+        const listed = whole ?? (await listRepoFolder(repoId, path ? `${path}/${folderName}` : folderName));
+        remote = remoteFilesOf(listed);
+        known = knownHashes(listed);
       } catch {
         // 못 받으면 전부 올린다 — 서버가 내용이 같은 파일은 반영하지 않는다.
       }
@@ -737,7 +754,7 @@ export default function RepoFilesScreen() {
         confirmLabel: '올리기',
       });
       if (!ok) return;
-      void runUpload(changed);
+      void runUpload(changed, wantsExpect(limits.apiLevel) ? known : null);
     } finally {
       setPreparing(false);
     }

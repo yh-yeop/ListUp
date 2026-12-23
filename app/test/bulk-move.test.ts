@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { canUndoByCommit, describeStale, invertChanges, planBulkMove } from '../src/lib/pure/bulk-move';
+import { canUndoByCommit, describeStale, invertChanges, planBulkMove, wantsExpect } from '../src/lib/pure/bulk-move';
 
 const a = { path: 'a.txt', name: 'a.txt', blobHash: 'ha' };
 const b = { path: '사진/b.jpg', name: 'b.jpg', blobHash: 'hb' };
@@ -80,5 +80,13 @@ describe('그 사이 바뀐 파일 알리기 (409 details.stale)', () => {
     assert.equal(describeStale({}), undefined);
     assert.equal(describeStale({ stale: [] }), undefined);
     assert.equal(describeStale({ stale: 'a.txt' }), undefined);
+  });
+});
+
+describe('wantsExpect — 올리기 커밋에 expect 를 붙일지', () => {
+  it('무시하는 옛 서버에만 붙이지 않는다', () => {
+    assert.equal(wantsExpect(6), false);
+    assert.equal(wantsExpect(7), true);
+    assert.equal(wantsExpect(null), true, '모르면 지키는 쪽으로');
   });
 });

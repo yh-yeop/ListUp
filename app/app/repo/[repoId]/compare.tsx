@@ -21,13 +21,14 @@ import {
   Title,
 } from '../../../src/components/ui';
 import { ApiError, api, getServerLimits, resolveApiUrl } from '../../../src/api/client';
-import { confirmAction, notify, notifyError, notifySuccess } from '../../../src/lib/dialogs';
+import { askStaleUpload, confirmAction, notify, notifyError, notifySuccess } from '../../../src/lib/dialogs';
 import { compareFolder, listRepoFolder, type RepoFile } from '../../../src/lib/folder-compare';
 import { localFolderSupported, pickLocalFolder, type LocalEntry, type LocalFolder } from '../../../src/lib/local-folder';
 import { OFFLINE_HINT, describeCommitFailure } from '../../../src/lib/pure/transfer-report';
+import { wantsExpect } from '../../../src/lib/pure/bulk-move';
 import { createInParts, proposalPartCount, splitProposal } from '../../../src/lib/pure/proposal-parts';
 import { checkUploadPlan, describeSkippedNames, describeUploadCheck, splitByName } from '../../../src/lib/pure/upload-check';
-import { CommitFailed, committingProgress, isAbandoned, uploadAndCommit, uploadMany } from '../../../src/lib/transfer';
+import { CommitFailed, committingProgress, isAbandoned, knownHashes, uploadAndCommit, uploadMany } from '../../../src/lib/transfer';
 import { TransferBusy, runTransfer, useTransferBusy } from '../../../src/lib/transfer-store';
 import { fontSize, monoFont, spacing, useTheme } from '../../../src/theme';
 
@@ -257,9 +258,14 @@ export default function CompareScreen() {
       if (isEditor) {
         const handle = runTransfer({
           ...transfer,
-          task: (report, signal) => uploadAndCommit(repoId, uploadItems, report, signal, { known: null, askStale: async () => 'skip' }),
+          task: (report, signal) =>
+            uploadAndCommit(repoId, uploadItems, report, signal, {
+              // 견준 목록이 곧 사용자가 본 것이다 — 그 뒤 다른 사람이 같은 자리에 올린 파일을 말없이 덮지 않는다.
+              known: repoFiles && wantsExpect(apiLevel) ? knownHashes(repoFiles) : null,
+              askStale: askStaleUpload,
+            }),
         });
-        const { uploaded, failures, cancelled, offline } = await handle.promise;
+        const { uploaded, failures, cancelled, offline, leftOut } = await handle.promise;
         // 서버를 바꿨거나 로그아웃해 그만뒀다 — 스토어가 이미 알렸다.
         if (isAbandoned(handle.signal)) return;
         const details = failures.slice(0, 3).map((f) => `${f.item.path}: ${f.message}`).join('\n') || undefined;
@@ -270,10 +276,15 @@ export default function CompareScreen() {
             `멈췄습니다 — ${uploaded.length}/${uploadItems.length}개 올림`,
             uploaded.length > 0 ? '다 올린 파일은 저장소에 반영했습니다.' : '저장소는 그대로입니다.',
           );
+        } else if (failures.length === 0 && leftOut.length > 0) {
+          notify(
+            uploaded.length > 0 ? `${uploaded.length}개를 올렸습니다.` : '올리지 않았습니다.',
+            `다른 사람이 바꾼 ${leftOut.length}개는 그대로 두었습니다: ${leftOut.slice(0, 3).join(', ')}${leftOut.length > 3 ? ` 외 ${leftOut.length - 3}개` : ''}`,
+          );
         } else if (failures.length === 0) {
           notifySuccess(`${uploadItems.length}개를 올렸습니다.`);
         } else {
-          notifyError(`${uploadItems.length - failures.length}개 올림, ${failures.length}개 실패`, details);
+          notifyError(`${uploaded.length}개 올림, ${failures.length}개 실패`, details);
         }
       } else {
         // 제안 만들기까지 한 전송으로 — 그동안에도 진행 카드가 남는다.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { remoteFilesOf, splitUnchanged, type UploadItem } from '../src/lib/pure/transfer-plan';
+import { remoteFilesOf, splitUnchanged, type UploadItem, knownHashes, overwritesOf } from '../src/lib/pure/transfer-plan';
 
 /** 저장소에 올라간 때. */
 const UPLOADED_AT = 1_700_000_000_000;
@@ -73,5 +73,17 @@ describe('splitUnchanged', () => {
     const { changed, unchanged } = splitUnchanged(items, remote(['2', 2], ['4', 4]));
     assert.deepEqual(paths(changed), ['1', '3']);
     assert.deepEqual(paths(unchanged), ['2', '4']);
+  });
+});
+
+describe('overwritesOf — 덮어쓰게 될 파일', () => {
+  it('폴더까지 같은 경로만, NFD 로 적힌 경로도 알아본다', () => {
+    const known = knownHashes([
+      { path: '사진/가.jpg', blobHash: 'h1' },
+      { path: '나.txt', blobHash: 'h2' },
+    ]);
+    const items = [{ path: '사진/가.jpg'.normalize('NFD') }, { path: '사진/나.txt' }, { path: '나.txt' }];
+    assert.deepEqual(overwritesOf(items, known), [items[0], items[2]]);
+    assert.equal(known.get('사진/가.jpg'), 'h1');
   });
 });

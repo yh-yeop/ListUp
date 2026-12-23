@@ -44,3 +44,13 @@ export function splitUnchanged(
   }
   return { changed, unchanged };
 }
+
+/** 저장소의 지금 내용(경로 → 해시) — 올리기로 할 때 본 것으로 남겨, 그 사이 바뀐 파일을 말없이 덮지 않는다. */
+export function knownHashes(files: readonly { path: string; blobHash: string }[]): Map<string, string> {
+  return new Map(files.map((file) => [file.path.normalize('NFC'), file.blobHash]));
+}
+
+/** 올리면 덮어쓰게 될 것들. known 은 방금 받은 목록이어야 한다 — 화면의 옛 목록으로 보면 그 사이 남이 올린 파일을 묻지 않고 덮는다. */
+export function overwritesOf<T extends { path: string }>(items: readonly T[], known: ReadonlyMap<string, string>): T[] {
+  return items.filter((item) => known.has(item.path.normalize('NFC')));
+}

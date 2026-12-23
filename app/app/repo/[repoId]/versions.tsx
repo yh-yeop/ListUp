@@ -29,7 +29,7 @@ import {
 import { ApiError, api } from '../../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess } from '../../../src/lib/dialogs';
 import { downloadFromRepo } from '../../../src/lib/files';
-import { MISSING_FEATURE_MESSAGE, isMissingFeature, restoreFiles } from '../../../src/lib/restore';
+import { MISSING_FEATURE_MESSAGE, isMissingFeature, restoreFiles, withStale } from '../../../src/lib/restore';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useMorePages, type Page } from '../../../src/lib/useMorePages';
 import { monoFont, spacing, useTheme } from '../../../src/theme';
@@ -104,7 +104,7 @@ export default function VersionsScreen() {
     if (!ok) return;
     setBusy(`restore:${version.snapshotId}`);
     try {
-      const result = await restoreFiles(repoId, [{ path, blobHash: version.blobHash }], {
+      const result = await restoreFiles(repoId, [{ path, blobHash: version.blobHash, expect: current?.blobHash ?? null }], {
         isEditor,
         message: `되돌림: ${path} (${when} 버전)`,
       });
@@ -116,7 +116,12 @@ export default function VersionsScreen() {
       pages.reset();
       state.refresh();
     } catch (err) {
-      notifyError('되돌리지 못했습니다.', err instanceof ApiError ? err.message : undefined);
+      notifyError('되돌리지 못했습니다.', err instanceof ApiError ? withStale(err) : undefined);
+      // 그 사이 새 버전이 올라왔다(409) — 그것을 보고 다시 고르게.
+      if (err instanceof ApiError && err.status === 409) {
+        pages.reset();
+        state.refresh();
+      }
     } finally {
       setBusy(null);
     }

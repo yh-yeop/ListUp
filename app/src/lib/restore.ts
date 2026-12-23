@@ -1,5 +1,6 @@
 import { MAX_DESCRIPTION_LENGTH } from '@listup/shared';
 import { ApiError, api } from '../api/client';
+import { describeStale } from './pure/bulk-move';
 import { withPathList } from './pure/fit-message';
 import { createInParts, splitProposal } from './pure/proposal-parts';
 
@@ -9,13 +10,15 @@ const MAX_PROPOSAL_DESCRIPTION = MAX_DESCRIPTION_LENGTH * 4;
 /**
  * 되돌리기 — 이력에 있던 내용(blobHash)으로 그 경로를 다시 반영한다. 파일을 다시 올리지 않는다.
  * 서버는 이 저장소 이력에 있던 내용이면 커밋·제안에 받아 준다.
+ * `expect` 는 화면에서 본 그 경로의 지금 내용(없던 파일이면 null) — 그 사이 다른 사람이 올린 파일을 옛 내용으로 덮지
+ * 않는다(409 `details.stale`).
  * - 편집자: 커밋 하나로 바로 반영
  * - 열람자: 같은 내용으로 변경 제안을 만든다(편집자가 확인한 뒤 반영). 한 제안에 다 담기지 않으면 여러 개로 나눈다 —
  *   도중에 막히면 앞의 제안은 남고 left 가 담지 못한 파일 수
  */
 export async function restoreFiles(
   repoId: string,
-  changes: { path: string; blobHash: string }[],
+  changes: { path: string; blobHash: string; expect: string | null }[],
   { isEditor, message }: { isEditor: boolean; message: string },
 ): Promise<{ kind: 'commit' } | { kind: 'proposal'; proposalIds: string[]; left: number }> {
   if (isEditor) {
@@ -31,7 +34,8 @@ export async function restoreFiles(
         part.changes.map((change) => change.path),
         MAX_PROPOSAL_DESCRIPTION,
       ),
-      changes: part.changes,
+      // 제안은 반영할 때 서버가 충돌을 본다.
+      changes: part.changes.map(({ path, blobHash }) => ({ path, blobHash })),
     });
     return proposal.id;
   });
@@ -45,3 +49,8 @@ export function isMissingFeature(err: unknown): boolean {
 
 export const MISSING_FEATURE_MESSAGE =
   '이 서버에는 아직 이 기능이 없습니다. 서버 주인에게 ListUp 서버를 1.5 이상으로 업데이트해 달라고 부탁하세요.';
+
+/** 되돌리기 실패의 이유 — 그 사이 바뀐 파일 때문이면 어느 파일인지도. */
+export function withStale(err: ApiError): string {
+  return [err.message, describeStale(err.details)].filter(Boolean).join('\n');
+}

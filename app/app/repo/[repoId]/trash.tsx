@@ -30,7 +30,7 @@ import { ApiError, api } from '../../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess } from '../../../src/lib/dialogs';
 import { downloadFromRepo } from '../../../src/lib/files';
 import { proposalPartCount } from '../../../src/lib/pure/proposal-parts';
-import { MISSING_FEATURE_MESSAGE, isMissingFeature, restoreFiles } from '../../../src/lib/restore';
+import { MISSING_FEATURE_MESSAGE, isMissingFeature, restoreFiles, withStale } from '../../../src/lib/restore';
 import { useAsync } from '../../../src/lib/useAsync';
 import { fontSize, spacing, useTheme } from '../../../src/theme';
 
@@ -114,7 +114,8 @@ export default function TrashScreen() {
     try {
       const result = await restoreFiles(
         repoId,
-        entries.map((entry) => ({ path: entry.path, blobHash: entry.blobHash })),
+        // 휴지통에 있는 것은 지금 그 자리에 파일이 없는 것이다 — 그 사이 누가 새로 올렸으면 덮지 않는다.
+        entries.map((entry) => ({ path: entry.path, blobHash: entry.blobHash, expect: null })),
         {
           isEditor,
           message: one ? `휴지통에서 되돌림: ${entries[0].path}` : `휴지통에서 ${entries.length}개 되돌림`,
@@ -130,7 +131,9 @@ export default function TrashScreen() {
       notifySuccess(one ? `${entries[0].name} 을(를) 되돌렸습니다.` : `${entries.length}개를 되돌렸습니다.`);
       state.refresh();
     } catch (err) {
-      notifyError('되돌리지 못했습니다.', err instanceof ApiError ? err.message : undefined);
+      notifyError('되돌리지 못했습니다.', err instanceof ApiError ? withStale(err) : undefined);
+      // 그 사이 바뀌었다(409) — 지금 목록을 보여 줘야 다시 고를 수 있다.
+      if (err instanceof ApiError && err.status === 409) state.refresh();
     } finally {
       setBusy(null);
     }

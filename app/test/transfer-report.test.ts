@@ -180,3 +180,29 @@ describe('describeCommitFailure — 연결 때문에 못 한 커밋', () => {
     assert.doesNotMatch(describeCommitFailure(lost(409), 40).message ?? '', /바로 반영/);
   });
 });
+
+describe('describeUploadOutcome — 다른 사람이 바꿔 뺀 파일', () => {
+  it('하나만 올리다 뺐어도 말없이 넘어가지 않는다', () => {
+    const notice = describeUploadOutcome({ total: 1, uploaded: 0, failures: [], cancelled: false, commit: null, leftOut: ['가.txt'] });
+    assert.deepEqual(notice, { tone: 'info', title: '올리지 않았습니다.', message: '다른 사람이 바꾼 1개는 그대로 두었습니다: 가.txt' });
+  });
+
+  it('올린 수에는 넣지 않고 이름을 셋까지', () => {
+    const notice = describeUploadOutcome({
+      total: 6,
+      uploaded: 2,
+      failures: [],
+      cancelled: false,
+      commit: { added: 2, updated: 0 },
+      leftOut: ['a', 'b', 'c', 'd'],
+    });
+    assert.equal(notice?.title, '2개 올렸습니다.');
+    assert.match(notice?.message ?? '', /4개는 그대로 두었습니다: a, b, c 외 1개$/);
+  });
+
+  it('실패·멈춤 안내에는 덧붙인다', () => {
+    const notice = describeUploadOutcome({ total: 3, uploaded: 1, failures: [], cancelled: true, commit: { added: 1, updated: 0 }, leftOut: ['a'] });
+    assert.equal(notice?.title, '멈췄습니다 — 1/3개 올림');
+    assert.match(notice?.message ?? '', /\n다른 사람이 바꾼 1개는/);
+  });
+});

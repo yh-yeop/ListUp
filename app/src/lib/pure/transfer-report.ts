@@ -75,6 +75,8 @@ export interface UploadSummary {
   offline?: boolean;
   /** 커밋 결과. 하나도 못 올렸으면 null */
   commit: { added: number; updated: number } | null;
+  /** 올리는 사이 다른 사람이 바꿔, 사용자가 빼기로 한 경로. uploaded 에는 들어 있지 않다. */
+  leftOut?: string[];
 }
 
 /** 실패 안내에 나열할 최대 건수. 나머지는 'n건 더' 로 줄인다. */
@@ -92,6 +94,16 @@ export const RECOMMIT_HINT = '연결되면 같은 파일을 다시 올리세요.
  * 연결이 끊겨 그만둔 경우는 `연결이 끊겼습니다 — N/M개 올림` 과 다시 올리면 이어 간다는 안내.
  */
 export function describeUploadOutcome(summary: UploadSummary): Notice | null {
+  const notice = describeOutcome(summary);
+  const leftOut = summary.leftOut ?? [];
+  if (leftOut.length === 0) return notice;
+  const rest = leftOut.length - MAX_FAILURES_SHOWN;
+  const line = `다른 사람이 바꾼 ${leftOut.length}개는 그대로 두었습니다: ${leftOut.slice(0, MAX_FAILURES_SHOWN).join(', ')}${rest > 0 ? ` 외 ${rest}개` : ''}`;
+  if (notice && notice.tone !== 'success') return { ...notice, message: [notice.message, line].filter(Boolean).join('\n') };
+  return { tone: 'info', title: summary.uploaded > 0 ? `${summary.uploaded}개 올렸습니다.` : '올리지 않았습니다.', message: line };
+}
+
+function describeOutcome(summary: UploadSummary): Notice | null {
   const { total, uploaded, failures, cancelled, offline, commit } = summary;
   if (cancelled) {
     return {
