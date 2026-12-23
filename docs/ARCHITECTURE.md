@@ -290,6 +290,7 @@ app/
    │  ├─ chunk-reader.ts      올릴 파일의 조각 읽기 — 그 사이 바뀌거나 옮겨진 파일을 연결 끊김과 가름(FileUnreadable) ← transfer
    │  ├─ upload-queue.ts      여러 파일의 차례 — 2MB 까지는 셋을 함께, 큰 파일은 혼자. 멈춤·끊김·권한 없음 때 나머지 처리, 줄지 않는 진행률 ← transfer
    │  ├─ commit-upload.ts     다 올린 파일의 커밋 — 끊기면 다시, 그 사이 남이 바꾼 파일(409 stale)은 덮어쓸지 뺄지, 응답을 잃은 자기 커밋을 남의 변경과 가름 ← transfer
+   │  ├─ download-report.ts   여러 파일 차례로 받기(취소하면 그만, 실패는 세고 계속)와 결과 문구 — 웹은 「시작했습니다」까지만 ← files·repo/[repoId]/index
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search

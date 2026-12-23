@@ -6,6 +6,7 @@ import { MAX_FILES_PER_REPO } from '@listup/shared';
 import { Platform } from 'react-native';
 import { api, authHeaders, resolveApiUrl } from '../api/client';
 import type { UploadSource } from '../api/client';
+import type { DownloadOutcome } from './pure/download-report';
 import { ensureSaveFolder, forgetSaveFolder, saveFolderLabel, saveFolderSupported, saveIntoFolder } from './save-folder';
 
 /**
@@ -128,10 +129,14 @@ function pickFolderOnWeb(): Promise<PickedFolder> {
 }
 
 /** 다운로드 결과 — 사용자에게 보여줄 안내 문구를 함께 돌려준다. */
-export interface DownloadResult {
-  ok: boolean;
-  message: string;
-}
+export type DownloadResult = DownloadOutcome;
+
+/** 웹에서 여러 파일을 받을 때 사이를 띄우는 시간 — 바로 이어 시작하면 브라우저가 앞의 이동을 취소해 마지막 것만 받는다. */
+const WEB_DOWNLOAD_GAP_MS = 400;
+
+/** 여러 파일 받기에서 다음 파일로 넘어가기 전에. */
+export const pauseBetweenDownloads = (): Promise<void> =>
+  Platform.OS === 'web' ? new Promise((resolve) => setTimeout(resolve, WEB_DOWNLOAD_GAP_MS)) : Promise.resolve();
 
 /**
  * 저장소의 파일이나 폴더(zip)를 받는다. 짧게 사는 다운로드 링크(서버 routes/downloads.ts)를 받아서 —
@@ -164,7 +169,7 @@ export async function downloadFromRepo(
 
   // 받기 전에 저장 폴더부터 — 다 받은 뒤에 고르다 취소하면 받은 것이 헛수고다.
   const folder = saveFolderSupported ? await ensureSaveFolder() : null;
-  if (saveFolderSupported && !folder) return { ok: false, message: '' };
+  if (saveFolderSupported && !folder) return { ok: false, cancelled: true, message: '' };
 
   const downloads = new Directory(Paths.cache, 'listup-downloads');
   if (!downloads.exists) downloads.create({ intermediates: true });
@@ -236,7 +241,7 @@ export async function downloadFile(url: string, fileName: string): Promise<Downl
   }
 
   const folder = saveFolderSupported ? await ensureSaveFolder() : null;
-  if (saveFolderSupported && !folder) return { ok: false, message: '' };
+  if (saveFolderSupported && !folder) return { ok: false, cancelled: true, message: '' };
 
   const downloads = new Directory(Paths.cache, 'listup-downloads');
   if (!downloads.exists) downloads.create({ intermediates: true });

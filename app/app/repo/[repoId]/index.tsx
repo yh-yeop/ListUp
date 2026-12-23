@@ -40,7 +40,7 @@ import { previewKind } from '../../../src/lib/pure/preview';
 import { parentPath, shortcutHints, useKeyboardShortcuts } from '../../../src/lib/shortcuts';
 import { nextSortOrder, sortDirs, sortFiles, useFileSort, type SortKey, type SortOrder } from '../../../src/lib/file-sort';
 import { useFileDrop, type DropPlan, type DroppedItem, type FileDropVia } from '../../../src/lib/file-drop';
-import { downloadFromRepo, pickFiles, pickFolder, type PickedFolder } from '../../../src/lib/files';
+import { downloadFromRepo, pauseBetweenDownloads, pickFiles, pickFolder, type PickedFolder } from '../../../src/lib/files';
 import { listRepoFolder } from '../../../src/lib/folder-compare';
 import {
   folderHasNew,
@@ -53,6 +53,7 @@ import {
 } from '../../../src/lib/inbox-seen';
 import { advanceSeen, recordOwnUploads } from '../../../src/lib/pure/inbox-seen';
 import { localFolderSupported } from '../../../src/lib/local-folder';
+import { runDownloads, summarizeDownloads } from '../../../src/lib/pure/download-report';
 import { MAX_FAILURES_SHOWN, describeCommitFailure, describeUploadOutcome } from '../../../src/lib/pure/transfer-report';
 import {
   canUndoByCommit,
@@ -333,30 +334,26 @@ export default function RepoFilesScreen() {
   const chosen = useMemo(() => files.filter((file) => selected.has(file.path)), [files, selected]);
 
   /**
-   * 파일 여럿을 차례로 받는다 — 「고른 파일 받기」와 내 파일함의 「새로 온 것 받기」가 같이 쓴다. 한 번에 여러 다운로드를
-   * 열면 브라우저가 막거나 선택기가 겹친다. 전부 받았으면 true(하나라도 못 받았거나 저장을 그만뒀으면 false).
+   * 파일 여럿을 차례로 받는다 — 「고른 파일 받기」와 내 파일함의 「새로 온 것 받기」가 같이 쓴다(lib/pure/download-report.ts).
+   * 정말 다 받았으면(웹은 모두 시작시켰으면) true. 하나라도 못 받았거나 저장을 그만뒀으면 false.
    */
   async function downloadFiles(list: FileEntry[]): Promise<boolean> {
     if (bulkBusy || list.length === 0) return false;
     setBulkBusy(true);
-    let failed = 0;
-    let skipped = 0;
     try {
-      for (const file of list) {
-        try {
-          const result = await downloadFromRepo(repoId, { path: file.path, snapshotId, archive: false, fileName: file.name });
-          if (result.message) notify(result.message);
-          if (!result.ok) skipped += 1;
-        } catch {
-          failed += 1;
-        }
-      }
+      const tally = await runDownloads(
+        list,
+        (file) => downloadFromRepo(repoId, { path: file.path, snapshotId, archive: false, fileName: file.name }),
+        pauseBetweenDownloads,
+        (err) => (err instanceof ApiError ? err.message : undefined),
+      );
+      const { notice, complete } = summarizeDownloads(tally, Platform.OS === 'web');
+      if (notice.tone === 'error') notifyError(notice.title, notice.message);
+      else notify(notice.title, notice.message, notice.tone);
+      return complete;
     } finally {
       setBulkBusy(false);
     }
-    if (failed > 0) notifyError(`${list.length}개 중 ${failed}개를 받지 못했습니다.`);
-    else notifySuccess(`${list.length}개를 받았습니다.`);
-    return failed === 0 && skipped === 0;
   }
 
   async function downloadSelected() {
