@@ -18,11 +18,18 @@
  *
  * 파일은 조각으로 나눠 올리고(한 요청이 프록시 한도를 넘지 않게, 끊기면 이어서) 200개마다 커밋
  * 하나로 반영한다 — 파일마다 스냅샷을 만들지 않는다.
+ *
+ * 처음에 본 서버 목록과 견주어 반영하므로, 올리는 사이 다른 사람이 바꾼 파일은 덮지 않고 알린다.
+ * 실패했거나 그렇게 남겨 둔 파일이 있으면 끝날 때 종료 코드가 1 이다.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { tsImport } from 'tsx/esm/api';
+
+// 경로 규칙은 서버와 같은 것을 쓴다 — 따로 흉내 내면 서버가 고쳐 적은 이름을 매번 새 파일로 보고 다시 올린다.
+const { normalizePath } = await tsImport('../shared/index.ts', import.meta.url);
 
 // ---------------------------------------------------------------------------
 // 인자
@@ -73,6 +80,23 @@ if (!repoId && !repoName) {
 // ---------------------------------------------------------------------------
 let token = process.env.LISTUP_TOKEN ?? null;
 
+/** 서버가 거절한 요청. details 에 `stale`(그 사이 바뀐 경로) 같은 덧붙은 정보가 온다. */
+class ApiError extends Error {
+  constructor(message, status, details) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+/** 앞단 프록시·터널이 서버에 닿지 못했을 때의 응답 — 끊긴 연결과 같이 잠시 뒤 다시 하면 된다. */
+const GATEWAY_ERRORS = new Set([502, 503, 504]);
+/** 서버의 답을 받지 못했다. 요청이 처리됐는지는 모른다. (fetch 는 연결 실패를 TypeError 로 던진다) */
+const isDropped = (err) => err instanceof TypeError || GATEWAY_ERRORS.has(err.status);
+/** 계속해도 소용없는 오류 — 로그인·권한, 용량 한도. */
+const isFatal = (err) => err.status === 401 || err.status === 403 || /한도|too large|payload/i.test(err.message);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function api(pathname, options = {}) {
   const res = await fetch(`${server}${pathname}`, {
     ...options,
@@ -94,7 +118,7 @@ async function api(pathname, options = {}) {
   }
   if (!res.ok) {
     const message = json?.error?.message ?? `${res.status} ${text.slice(0, 120)}`;
-    throw new Error(message);
+    throw new ApiError(message, res.status, json?.error?.details);
   }
   return json;
 }
@@ -127,9 +151,25 @@ async function serverManifest(id) {
 // ---------------------------------------------------------------------------
 // 로컬
 // ---------------------------------------------------------------------------
+/** 올리지 못한 것과 그 이유. 하나라도 있으면 종료 코드가 1 이다. */
+const failures = [];
+function fail(rel, reason) {
+  failures.push(rel);
+  console.log(`\n  실패  ${rel} — ${reason}`);
+}
+
 function localFiles(dir, base = dir) {
   const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    // 맨 위 폴더를 못 읽으면 할 일이 없지만, 하위 폴더 하나 때문에 나머지까지 멈추지는 않는다.
+    if (dir === base) throw err;
+    fail(`${path.relative(base, dir)}${path.sep}`, `폴더를 읽지 못했습니다 (${err.code})`);
+    return out;
+  }
+  for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...localFiles(full, base));
@@ -138,16 +178,34 @@ function localFiles(dir, base = dir) {
     if (!entry.isFile()) continue;
     const ext = path.extname(entry.name).slice(1).toLowerCase();
     if (extFilter && !extFilter.has(ext)) continue;
-    out.push({
-      full,
-      // 저장소 경로는 항상 `/` 를 쓰고, 유니코드는 NFC 로 맞춘다.
-      // 서버가 경로를 NFC 로 정규화하므로, 여기서 맞춰 두지 않으면 파일 이름에
-      // 분해형 글자(예: NFD 로 저장된 "ROSÉ")가 있을 때 매번 다른 파일로 보고 다시 올린다.
-      rel: path.relative(base, full).split(path.sep).join('/').normalize('NFC'),
-      size: fs.statSync(full).size,
-    });
+    // 저장소 경로는 항상 `/` 를 쓴다. 맞춰 적기(NFC·이름 앞뒤 공백)는 repoPaths 가 한다.
+    out.push({ full, raw: path.relative(base, full).split(path.sep).join('/') });
   }
   return out;
+}
+
+/**
+ * 기기의 경로를 서버가 적을 경로로 바꾼다. 서버가 받지 않는 이름과, 바꾸고 나면 같아지는 이름은 뺀다 —
+ * 한 자리에 두 파일을 올리면 하나가 조용히 사라진다(원래 그 이름인 파일이 있으면 그것만 올린다).
+ */
+function repoPaths(files) {
+  const byPath = new Map();
+  const skipped = [];
+  for (const file of files) {
+    // 윈도우 밖에서는 `\\` 도 이름에 쓸 수 있는데 서버는 폴더 구분자로 읽는다.
+    const rel = file.raw.includes('\\') ? null : normalizePath(file.raw);
+    if (!rel) skipped.push({ raw: file.raw, reason: '서버가 받지 않는 이름' });
+    else byPath.set(rel, [...(byPath.get(rel) ?? []), file]);
+  }
+  const usable = [];
+  for (const [rel, group] of byPath) {
+    const keep = group.length === 1 ? group[0] : group.find((file) => file.raw === rel);
+    if (keep) usable.push({ ...keep, rel });
+    for (const file of group) {
+      if (file !== keep) skipped.push({ raw: file.raw, reason: `다른 파일과 같은 이름이 됨 (${rel})` });
+    }
+  }
+  return { usable, skipped };
 }
 
 /** 파일을 통째로 메모리에 올리지 않고 해시한다. */
@@ -183,9 +241,12 @@ if (!targetRepo) {
 }
 
 console.log(`\n로컬 폴더를 훑는 중… ${root}`);
-const files = localFiles(root);
-const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-console.log(`  대상 ${files.length}개 · ${mb(totalBytes)}`);
+const { usable: files, skipped } = repoPaths(localFiles(root));
+console.log(`  대상 ${files.length}개`);
+if (skipped.length > 0) {
+  console.log(`  건너뜀 ${skipped.length}개 — 이름을 바꾸면 올릴 수 있습니다`);
+  for (const { raw, reason } of skipped) console.log(`    ${JSON.stringify(raw)} — ${reason}`);
+}
 
 console.log('서버 목록을 받는 중…');
 const remote = await serverManifest(targetRepo);
@@ -195,17 +256,26 @@ console.log('견주는 중… (해시 계산)');
 const todo = [];
 let same = 0;
 for (const file of files) {
-  const hash = await sha256(file.full);
-  const remoteHash = remote.get(file.rel);
+  let hash;
+  let size;
+  try {
+    hash = await sha256(file.full);
+    size = fs.statSync(file.full).size;
+  } catch (err) {
+    fail(file.rel, `읽지 못했습니다 (${err.code ?? err.message})`);
+    continue;
+  }
+  const remoteHash = remote.get(file.rel) ?? null;
   if (remoteHash === hash) {
     same += 1;
     continue;
   }
-  todo.push({ ...file, kind: remoteHash ? '수정' : '추가' });
+  todo.push({ ...file, hash, size, expect: remoteHash, kind: remoteHash ? '수정' : '추가' });
 }
 
 const todoBytes = todo.reduce((sum, f) => sum + f.size, 0);
-const onlyRemote = [...remote.keys()].filter((p) => !files.some((f) => f.rel === p));
+const localPaths = new Set(files.map((f) => f.rel));
+const onlyRemote = [...remote.keys()].filter((p) => !localPaths.has(p));
 
 console.log('');
 console.log(`  그대로   ${same}개`);
@@ -216,7 +286,7 @@ if (onlyRemote.length > 0) {
 
 if (todo.length === 0) {
   console.log('\n올릴 것이 없습니다.');
-  process.exit(0);
+  process.exit(failures.length > 0 ? 1 : 0);
 }
 if (dryRun) {
   console.log('\n--dry-run 이라 여기서 멈춥니다.');
@@ -226,9 +296,12 @@ if (dryRun) {
 }
 
 console.log('');
-let done = 0;
 let sent = 0;
-let failed = 0;
+/** 올리기를 마친 것(진행률용)과 저장소에 반영까지 된 것. */
+let handled = 0;
+let committed = 0;
+/** 올리는 사이 서버에서 바뀌어 덮지 않은 경로. */
+const stale = [];
 const started = Date.now();
 
 /**
@@ -247,7 +320,9 @@ async function uploadInChunks(file, onSent) {
     const buffer = Buffer.alloc(upload.chunkSize);
     while (offset < file.size) {
       const length = Math.min(upload.chunkSize, file.size - offset);
-      await handle.read(buffer, 0, length, offset);
+      const { bytesRead } = await handle.read(buffer, 0, length, offset);
+      // 덜 읽혔는데 그대로 보내면 버퍼에 남은 앞 조각의 내용이 파일에 섞인다.
+      if (bytesRead !== length) throw new Error('올리는 사이 파일이 바뀌었습니다. 다시 돌려 주세요.');
       try {
         const res = await fetch(`${server}/api/uploads/${upload.id}?offset=${offset}`, {
           method: 'PUT',
@@ -259,15 +334,15 @@ async function uploadInChunks(file, onSent) {
           offset = json.error.details.received; // 서버가 받은 위치에서 다시
           continue;
         }
-        if (!res.ok) throw new Error(json?.error?.message ?? `${res.status}`);
+        if (!res.ok) throw new ApiError(json?.error?.message ?? `${res.status}`, res.status, json?.error?.details);
         offset = json.upload.received;
         retries = 0;
         onSent(length);
       } catch (err) {
-        if (err instanceof TypeError && retries < 5) {
-          // 연결이 끊겼다 — 잠시 뒤 받은 위치를 물어 이어 간다.
+        if (isDropped(err) && retries < 5) {
+          // 연결이 끊겼거나 프록시가 서버에 닿지 못했다 — 잠시 뒤 받은 위치를 물어 이어 간다.
           retries += 1;
-          await new Promise((r) => setTimeout(r, 1000 * retries));
+          await sleep(1000 * retries);
           const status = await api(`/api/uploads/${upload.id}`).catch(() => null);
           if (status) offset = status.upload.received;
           continue;
@@ -276,6 +351,7 @@ async function uploadInChunks(file, onSent) {
       }
     }
     const { blob } = await api(`/api/uploads/${upload.id}/complete`, { method: 'POST' });
+    if (blob.hash !== file.hash) throw new Error('올리는 사이 파일이 바뀌었습니다. 다시 돌려 주세요.');
     return blob.hash;
   } finally {
     await handle.close();
@@ -285,53 +361,108 @@ async function uploadInChunks(file, onSent) {
 /** 이만큼 올릴 때마다 커밋한다 — 파일마다 스냅샷을 만들지 않되, 중간에 끊겨도 앞부분은 반영돼 있게. */
 const COMMIT_EVERY = 200;
 let pending = [];
-async function commitPending() {
-  if (pending.length === 0) return;
-  await api(`/api/repos/${targetRepo}/files/commit`, {
-    method: 'POST',
-    body: { changes: pending, message: `동기화: ${pending.length}개` },
-  });
-  pending = [];
-}
 
-for (const file of todo) {
-  try {
-    const hash = await uploadInChunks(file, (bytes) => {
-      sent += bytes;
-    });
-    pending.push({ path: file.rel, blobHash: hash });
-    done += 1;
-    if (pending.length >= COMMIT_EVERY) await commitPending();
-  } catch (err) {
-    failed += 1;
-    console.log(`\n  실패  ${file.rel} — ${err.message}`);
-    // 용량 한도처럼 계속해도 소용없는 오류면 멈춘다.
-    if (/한도|too large|payload/i.test(err.message)) {
-      console.log('\n용량 한도에 걸렸습니다. LISTUP_MAX_REPO_MB 를 올리고 다시 돌려 주세요.');
-      break;
+/** 저장소에 한 번에 반영한다. `expect` 가 어긋나면(그 사이 누가 바꿨으면) 서버가 통째로 거절한다. */
+async function commit(items) {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      await api(`/api/repos/${targetRepo}/files/commit`, {
+        method: 'POST',
+        body: {
+          changes: items.map((f) => ({ path: f.rel, blobHash: f.hash, expect: f.expect })),
+          message: `동기화: ${items.length}개`,
+        },
+      });
+      return;
+    } catch (err) {
+      if (!isDropped(err) || tries >= 3) throw err;
+      await sleep(1000 * (tries + 1));
     }
   }
-  const at = done + failed;
-  const pct = Math.round((at / todo.length) * 100);
+}
+
+/**
+ * 묶음을 반영한다. 하나가 잘못돼도 나머지는 들어가게 한다 — 그 사이 바뀐 파일은 빼고 다시, 그 밖의 거절은 반으로
+ * 나눠 잘못된 것만 남을 때까지 좁힌다. 계속해도 소용없는 오류면 false.
+ */
+async function commitBatch(items) {
+  if (items.length === 0) return true;
+  try {
+    await commit(items);
+    committed += items.length;
+    return true;
+  } catch (err) {
+    const changed = new Set(Array.isArray(err.details?.stale) ? err.details.stale : []);
+    const rest = items.filter((f) => !changed.has(f.rel));
+    if (rest.length < items.length) {
+      // 답을 못 받고 다시 보낸 커밋이 실은 들어갔을 수 있다 — 지금 내용이 올린 것과 같으면 반영된 것이다.
+      const now = await serverManifest(targetRepo).catch(() => null);
+      for (const f of items) {
+        if (!changed.has(f.rel)) continue;
+        if (now?.get(f.rel) === f.hash) {
+          committed += 1;
+          continue;
+        }
+        stale.push(f.rel);
+        console.log(`\n  남겨 둠  ${f.rel} — 올리는 사이 서버에서 바뀌었습니다`);
+      }
+      return commitBatch(rest);
+    }
+    if (isFatal(err) || err.status === 404 || isDropped(err) || items.length === 1) {
+      for (const f of items) fail(f.rel, `반영하지 못했습니다: ${err.message}`);
+      return !isFatal(err) && err.status !== 404;
+    }
+    const half = Math.ceil(items.length / 2);
+    const first = await commitBatch(items.slice(0, half));
+    const second = await commitBatch(items.slice(half));
+    return first && second;
+  }
+}
+
+/** 모아 둔 것을 반영한다. 먼저 비워 두어, 실패한 묶음이 다음 묶음에 끼어 또 실패하게 하지 않는다. */
+async function commitPending() {
+  const items = pending;
+  pending = [];
+  return commitBatch(items);
+}
+
+let stopped = false;
+for (const file of todo) {
+  try {
+    await uploadInChunks(file, (bytes) => {
+      sent += bytes;
+    });
+    pending.push(file);
+  } catch (err) {
+    fail(file.rel, err.message);
+    stopped = isFatal(err);
+  }
+  if (!stopped && pending.length >= COMMIT_EVERY) stopped = !(await commitPending());
+  if (stopped) break;
+  handled += 1;
+  const pct = Math.round((handled / todo.length) * 100);
   const speed = sent / Math.max(1, (Date.now() - started) / 1000);
-  const line = `${pct}%  ${at}/${todo.length}  ${mb(sent)} 전송  ${mb(speed)}/s`;
+  const line = `${pct}%  ${handled}/${todo.length}  ${mb(sent)} 전송  ${mb(speed)}/s`;
   if (process.stdout.isTTY) {
     // 터미널에서는 한 줄을 덮어쓴다.
     process.stdout.write(`\r  ${line}   `);
-  } else if (at === todo.length || at % 50 === 0) {
+  } else if (handled === todo.length || handled % 50 === 0) {
     // 로그로 남길 때는 줄이 쌓이지 않게 가끔만.
     console.log(`  ${line}`);
   }
 }
-try {
-  await commitPending();
-} catch (err) {
-  console.log(`\n반영(커밋)하지 못했습니다 — ${err.message}`);
-  failed += pending.length;
-  done -= pending.length;
+if (!(await commitPending())) stopped = true;
+if (stopped) {
+  console.log('\n계속해도 소용없는 오류라 멈췄습니다 (로그인·권한이나 용량 한도 — 저장소 용량은 LISTUP_MAX_REPO_MB).');
 }
 
 console.log('\n');
-console.log(`올림 ${done}개 · ${mb(sent)}${failed > 0 ? ` · 실패 ${failed}개` : ''}`);
+console.log(`올림 ${committed}개 · ${mb(sent)}${failures.length > 0 ? ` · 실패 ${failures.length}개` : ''}`);
 console.log(`걸린 시간 ${Math.round((Date.now() - started) / 1000)}초`);
-if (failed > 0) console.log('실패한 것은 다시 돌리면 이어서 올라갑니다.');
+if (stale.length > 0) {
+  console.log(`\n올리는 사이 서버에서 바뀌어 덮지 않은 파일 ${stale.length}개:`);
+  for (const rel of stale) console.log(`  ${rel}`);
+  console.log('서버의 내용을 확인하세요. 다시 돌리면 이 PC 의 파일로 바뀝니다(옛 내용은 이력에 남습니다).');
+}
+if (failures.length > 0) console.log('실패한 것은 다시 돌리면 이어서 올라갑니다.');
+if (failures.length > 0 || stale.length > 0) process.exitCode = 1;

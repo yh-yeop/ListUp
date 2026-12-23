@@ -30,7 +30,7 @@
     "version:set": "node scripts/set-version.mjs",
     "check:sync": "node scripts/check-sync.mjs",
     "test": "npm run test --workspace @listup/server && npm run test --workspace @listup/app && npm run test --workspace @listup/mcp && npm run test:pc",
-    "test:pc": "tsx --test \"desktop/test/*.test.ts\"",
+    "test:pc": "tsx --test \"desktop/test/*.test.ts\" \"scripts/test/*.test.mjs\"",
     "test:e2e": "node e2e/run.mjs",
     "test:desktop": "node e2e/desktop.mjs",
     "test:android": "node e2e/android.mjs",
