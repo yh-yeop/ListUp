@@ -312,6 +312,7 @@ app/
    │  ├─ resume-refresh.ts    다시 앞으로 왔을 때 새로 받을지(30초) ← useResumeRefresh
    │  ├─ repropose.ts         충돌한 제안을 지금 저장소 기준으로 다시 낼 내용 — 이미 된 것은 빼고, 덮어쓰거나 지울 남의 새 내용을 셈 ← proposal/[proposalId]
    │  ├─ storage-use.ts       저장소 용량 한 줄(쓴 양 / 한도, 90% 부터 경고) ← components/StorageUse
+   │  ├─ invite-input.ts      초대 코드 또는 링크(메시지째 붙여넣은 것도)에서 코드 꺼내기, 가입 화면에 초대 칸을 보일지 ← signup
    │  ├─ list-window.ts       긴 목록을 200줄씩 — 폴더 먼저, 찾아온 파일이 든 묶음까지는 바로 펼침 ← repo/[repoId]/index·new-proposal·compare
    │  ├─ pending-link.ts      로그인 전에 들어온 저장소·제안 주소를 서버와 함께 들고 가 로그인 뒤 한 번 열기 — 앱 안의 그 두 경로만 받음 ← _layout·index
    │  ├─ more-pages.ts        첫 페이지를 새로 받은 뒤 이어 받은 페이지를 그대로 둘지·같은 수만큼 다시 받을지·버릴지 ← useMorePages

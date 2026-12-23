@@ -4,6 +4,7 @@ import { MAX_COMMIT_MESSAGE_LENGTH, MAX_FILE_SIZE, MAX_PROPOSAL_TITLE_LENGTH } f
 import { CONNECTION_FAILED, NO_RESPONSE } from '../lib/connection-error';
 import { recordCaughtError } from '../lib/telemetry';
 import { fitMessage } from '../lib/pure/fit-message';
+import { peekPendingInvite } from '../lib/pure/pending-invite';
 import { PerServer } from '../lib/pure/per-server';
 import { retryDelayMs, shouldRetryRequest } from '../lib/pure/request-retry';
 import type {
@@ -30,6 +31,7 @@ import type {
   RepoSummary,
   ResetPasswordResponse,
   Role,
+  SignupPolicy,
   Snapshot,
   TreeListing,
   User,
@@ -133,6 +135,8 @@ export interface ServerLimits {
   maxRepoBytes: number | null;
   /** 서버의 API 수준(health `apiLevel`, 없는 서버는 1). 서버에 닿지 못했으면 null — 모른다. */
   apiLevel: number | null;
+  /** 누가 가입할 수 있는지(API_LEVEL 9 미만 서버는 누구나 — null). */
+  signup: SignupPolicy | null;
 }
 
 /**
@@ -145,7 +149,7 @@ export async function getServerLimits(): Promise<ServerLimits> {
   if (cached !== null) return cached;
   try {
     // 올리기 직전에 묻는다 — 닿지 않으면 기본값으로 가면 되므로 다시 보내며 기다리지 않는다.
-    const health = await request<{ maxUploadBytes?: unknown; maxRepoBytes?: unknown; apiLevel?: unknown }>('/api/health', {
+    const health = await request<{ maxUploadBytes?: unknown; maxRepoBytes?: unknown; apiLevel?: unknown; signup?: unknown }>('/api/health', {
       retry: false,
     });
     if (typeof health.maxUploadBytes === 'number' && health.maxUploadBytes > 0) {
@@ -153,6 +157,7 @@ export async function getServerLimits(): Promise<ServerLimits> {
         maxUploadBytes: health.maxUploadBytes,
         maxRepoBytes: typeof health.maxRepoBytes === 'number' && health.maxRepoBytes > 0 ? health.maxRepoBytes : null,
         apiLevel: typeof health.apiLevel === 'number' ? health.apiLevel : 1,
+        signup: health.signup === 'invite' || health.signup === 'open' ? health.signup : null,
       };
       serverLimitsCache.set(asked, limits);
       return limits;
@@ -160,7 +165,7 @@ export async function getServerLimits(): Promise<ServerLimits> {
   } catch {
     // 일시적 연결 실패 — 기본값으로 진행하고 다음 기회에 다시 물어본다.
   }
-  return { maxUploadBytes: MAX_FILE_SIZE, maxRepoBytes: null, apiLevel: null };
+  return { maxUploadBytes: MAX_FILE_SIZE, maxRepoBytes: null, apiLevel: null, signup: null };
 }
 
 /** 파일 하나의 업로드 한도(바이트) — {@link getServerLimits} 의 한 부분. */
@@ -553,8 +558,17 @@ export async function redeemDeviceLinkAt(baseUrl: string, code: string): Promise
 
 export const api = {
   // 인증 ------------------------------------------------------------------
-  signup: (payload: { email: string; password: string; displayName: string }) =>
-    request<{ token: string; user: User }>('/api/auth/signup', { method: 'POST', body: payload }),
+  /**
+   * 들고 있는 초대 코드가 이 서버의 것이면 늘 함께 보낸다 — 초대받은 사람만 받는 서버(health `signup: 'invite'`)는 이것이
+   * 있어야 받아 주고, 다른 서버는 무시한다. 코드는 가입에 쓰이지 않고 남아, 가입 뒤 참여에 쓰인다.
+   */
+  signup: (payload: { email: string; password: string; displayName: string }) => {
+    const inviteCode = peekPendingInvite(apiBaseUrl);
+    return request<{ token: string; user: User }>('/api/auth/signup', {
+      method: 'POST',
+      body: inviteCode ? { ...payload, inviteCode } : payload,
+    });
+  },
 
   login: (payload: { email: string; password: string }) =>
     request<{ token: string; user: User }>('/api/auth/login', { method: 'POST', body: payload }),
