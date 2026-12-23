@@ -179,22 +179,41 @@ export function readEntry(db: Db, snapshotId: string, path: string): EntryRow | 
 }
 
 /**
- * 새 파일 경로가 기존 항목의 이름 공간과 겹치는지 찾는다 — 파일과 폴더는 같은 이름을 가질 수 없다.
- * - `path/` 아래에 항목이 있으면(= path 는 이미 폴더) 그 항목의 경로를,
- * - path 의 조상 경로가 파일로 존재하면 그 조상 경로를 돌려준다.
- * 겹치지 않으면 null. path 자신이 파일로 있는 경우는 덮어쓰기이므로 여기서 보지 않는다.
- * 돌려준 값이 `${path}/` 로 시작하면 앞의 경우, 아니면 뒤의 경우다.
+ * 파일 목록의 이름 공간 — 파일과 폴더는 같은 이름을 가질 수 없다. 경로 여러 개를 볼 때 목록을 경로마다 훑으면
+ * (5,000개 커밋 × 5,000개 목록) 트랜잭션 안에서 서버가 멈추므로, 요청마다 한 번 만들어 쓴다.
+ * 만든 뒤 목록이 바뀌어도 따라가지 않는다.
  */
-export function findPathConflict(manifest: Map<string, EntryRow>, path: string): string | null {
-  const prefix = `${path}/`;
-  for (const key of manifest.keys()) {
-    if (key.startsWith(prefix)) return key;
+export class PathIndex {
+  /** 폴더 경로 → 그 아래에 있는 항목 하나(목록에서 가장 먼저 나온 것). */
+  private readonly folders = new Map<string, string>();
+
+  constructor(private readonly files: ReadonlyMap<string, unknown>) {
+    for (const path of files.keys()) {
+      // 깊은 폴더부터 — 이미 적은 폴더를 만나면 그 위도 모두 적혀 있다.
+      for (let idx = path.lastIndexOf('/'); idx > 0; idx = path.lastIndexOf('/', idx - 1)) {
+        const folder = path.slice(0, idx);
+        if (this.folders.has(folder)) break;
+        this.folders.set(folder, path);
+      }
+    }
   }
-  for (let idx = path.indexOf('/'); idx !== -1; idx = path.indexOf('/', idx + 1)) {
-    const ancestor = path.slice(0, idx);
-    if (manifest.has(ancestor)) return ancestor;
+
+  /**
+   * 새 파일 경로가 기존 항목과 겹치는지 찾는다.
+   * - `path/` 아래에 항목이 있으면(= path 는 이미 폴더) 그 항목의 경로를,
+   * - path 의 조상 경로가 파일로 존재하면 그 조상 경로를 돌려준다.
+   * 겹치지 않으면 null. path 자신이 파일로 있는 경우는 덮어쓰기이므로 여기서 보지 않는다.
+   * 돌려준 값이 `${path}/` 로 시작하면 앞의 경우, 아니면 뒤의 경우다.
+   */
+  conflictOf(path: string): string | null {
+    const child = this.folders.get(path);
+    if (child !== undefined) return child;
+    for (let idx = path.indexOf('/'); idx !== -1; idx = path.indexOf('/', idx + 1)) {
+      const ancestor = path.slice(0, idx);
+      if (this.files.has(ancestor)) return ancestor;
+    }
+    return null;
   }
-  return null;
 }
 
 export interface CreateSnapshotInput {

@@ -20,13 +20,12 @@ import { blobBelongsToRepo } from '../services/proposals.ts';
 import { getRepoRow, requireAccess } from '../services/repos.ts';
 import { stagedBytes, stagingQuotaError } from '../services/staging.ts';
 import {
-  findPathConflict,
+  PathIndex,
   listTree,
   readEntry,
   readManifest,
   snapshotBelongsTo,
   writeSnapshot,
-  type EntryRow,
 } from '../services/snapshots.ts';
 
 /** 파일명에 따옴표/개행이 들어가도 안전한 Content-Disposition 을 만든다. */
@@ -41,8 +40,8 @@ export function contentDisposition(fileName: string, inline: boolean): string {
 }
 
 /** 새 경로가 기존 파일/폴더와 이름 공간이 겹치면(파일 "a" 와 폴더 "a/") 409 를 던진다. */
-export function assertNoPathConflict(manifest: Map<string, EntryRow>, filePath: string): void {
-  const clash = findPathConflict(manifest, filePath);
+function assertNoPathConflict(index: PathIndex, filePath: string): void {
+  const clash = index.conflictOf(filePath);
   if (clash === null) return;
   throw conflict(
     clash.startsWith(`${filePath}/`)
@@ -127,7 +126,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
 
       const manifest = readManifest(db, head);
       const existing = manifest.get(filePath);
-      if (!existing) assertNoPathConflict(manifest, filePath);
+      if (!existing) assertNoPathConflict(new PathIndex(manifest), filePath);
       if (existing && existing.blob_hash === stored.hash) {
         // 내용이 같으면 새 스냅샷을 만들지 않는다.
         return { snapshotId: head, unchanged: true };
@@ -259,7 +258,10 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
       }
 
       // 새 파일끼리도, 기존 파일·폴더와도 이름이 겹치면 안 된다 (manifest 에 새 파일이 이미 들어 있다).
-      for (const filePath of added) assertNoPathConflict(manifest, filePath);
+      if (added.length > 0) {
+        const index = new PathIndex(manifest);
+        for (const filePath of added) assertNoPathConflict(index, filePath);
+      }
       assertRepoLimits(config, before, repoSize(manifest));
 
       const total = counts.added + counts.updated + counts.deleted;
@@ -356,6 +358,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
       // 이동으로 사라지는 원본 경로는 빼고, 남는 항목과 새 경로가 겹치는지 본다.
       const remaining = new Map(manifest);
       for (const move of moves) remaining.delete(move.from);
+      const index = new PathIndex(remaining);
       for (const move of moves) {
         // 폴더를 옮기면 그 아래 경로도 함께 길어진다. 한도를 넘긴 채 저장하면 그 파일은 받기·지우기·이름 바꾸기가
         // 모두 400(normalizePath) 이 되어 목록에만 남는다.
@@ -365,7 +368,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
         if (remaining.has(move.to)) {
           throw conflict(`이미 존재하는 경로입니다: ${move.to}`, { conflicts: [move.to] });
         }
-        assertNoPathConflict(remaining, move.to);
+        assertNoPathConflict(index, move.to);
       }
 
       // 옛 경로를 모두 뺀 다음에 새 경로를 넣는다. 하나씩 빼고 넣으면, 새 경로가 아직 옮기지 않은 파일의 옛 경로와

@@ -7,7 +7,7 @@ import type {
 } from '@listup/shared';
 import type Database from 'better-sqlite3';
 import type { Db } from '../db/index.ts';
-import { findPathConflict, readManifest, type EntryRow } from './snapshots.ts';
+import { PathIndex, readManifest, type EntryRow } from './snapshots.ts';
 
 export interface ProposalRow {
   id: string;
@@ -159,12 +159,10 @@ export function findPathConflicts(
   manifest: Map<string, EntryRow>,
   changes: Pick<ChangeRow, 'path' | 'op'>[],
 ): string[] {
-  const conflicts: string[] = [];
-  for (const change of changes) {
-    if (change.op !== 'add') continue;
-    if (findPathConflict(manifest, change.path) !== null) conflicts.push(change.path);
-  }
-  return conflicts;
+  const added = changes.filter((change) => change.op === 'add').map((change) => change.path);
+  if (added.length === 0) return [];
+  const index = new PathIndex(manifest);
+  return added.filter((path) => index.conflictOf(path) !== null);
 }
 
 /**
