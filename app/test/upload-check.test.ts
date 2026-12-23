@@ -23,6 +23,8 @@ function plan(existing: Record<string, number> | null, items: [string, number][]
   });
 }
 
+const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}`, 1]));
+
 // 서버의 같은 사례: server/test/files.test.ts 「파일이 있는 이름 아래에는…」「폴더가 있는 이름으로는…」,
 // server/test/commit.test.ts 「새 파일끼리 파일·폴더 이름이 겹치면 409」, server/test/proposals.test.ts 「용량 한도」.
 describe('checkUploadPlan — 이름 겹침 (서버 findPathConflict 와 같은 판정)', () => {
@@ -75,8 +77,6 @@ describe('checkUploadPlan — 이름 겹침 (서버 findPathConflict 와 같은 
 });
 
 describe('checkUploadPlan — 파일 수', () => {
-  const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}`, 1]));
-
   it('기존 4999개 + 새 2개는 한도(5000)를 넘는다', () => {
     const check = plan(many(4999), [['new1', 1], ['new2', 1]]);
     assert.deepEqual(check.tooMany, { count: 5001, max: 5000 });
@@ -109,6 +109,12 @@ describe('checkUploadPlan — 용량 (서버 assertRepoBytes 와 같은 셈)', (
 
   it('한도를 모르면(maxRepoBytes null — API_LEVEL 6 미만 서버) 용량은 보지 않는다', () => {
     assert.equal(plan({ 'a.bin': 60 }, [['b.bin', 1e12]]).tooBig, null);
+  });
+
+  it('이미 한도를 넘긴 저장소에서도 작은 것으로 바꾸기는 막지 않는다', () => {
+    assert.equal(plan({ 'a.bin': 150, 'b.bin': 50 }, [['a.bin', 120]], { maxRepoBytes: 100 }).tooBig, null);
+    assert.deepEqual(plan({ 'a.bin': 150 }, [['a.bin', 151]], { maxRepoBytes: 100 }).tooBig, { bytes: 151, max: 100 });
+    assert.equal(plan(many(5001), [['f0', 2]]).tooMany, null);
   });
 });
 

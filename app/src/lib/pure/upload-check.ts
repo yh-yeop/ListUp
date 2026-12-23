@@ -4,10 +4,11 @@ import { MAX_FAILURES_SHOWN, type Notice } from './transfer-report';
 /**
  * 올리기 전 검사 — 서버가 커밋(또는 제안 만들기)에서 거절할 것을 바이트를 보내기 전에 본다. 플랫폼 import 가 없는
  * 순수 함수(app/test 가 node 에서 바로 불러 검사한다). 규칙은 서버와 같다 —
- * - 이름 겹침: services/snapshots.ts `findPathConflict`. 파일과 폴더는 같은 이름을 쓸 수 없다. 커밋은 새 파일을
+ * - 이름 겹침: services/snapshots.ts 의 이름 겹침 검사. 파일과 폴더는 같은 이름을 쓸 수 없다. 커밋은 새 파일을
  *   목록에 넣은 **뒤** 새 경로마다 보므로(routes/files.ts) 새 항목끼리 겹치는 것도 걸린다. 덮어쓰기는 겹침이 아니다.
  * - 파일 수: 커밋 뒤 목록의 파일 수 > MAX_FILES_PER_REPO 면 거절. 덮어쓰기는 수를 늘리지 않는다.
- * - 용량: 커밋 뒤 목록의 크기 합(manifestBytes) > maxRepoBytes 면 거절. 덮어쓰는 파일은 옛 크기를 빼고 새 크기를 더한다.
+ * - 용량: 커밋 뒤 목록의 크기 합 > maxRepoBytes 면 거절. 덮어쓰는 파일은 옛 크기를 빼고 새 크기를 더한다.
+ * 이미 한도를 넘긴 저장소라도 전보다 늘지 않으면(작은 파일로 바꾸기) 서버가 받으므로 여기서도 막지 않는다(services/limits.ts).
  * 최종 판정은 어차피 서버가 한다 — 이 검사는 다 올린 뒤에야 막히는 것을 앞당기는 편의다.
  */
 
@@ -127,15 +128,15 @@ export function checkUploadPlan(input: UploadPlanInput): UploadPlanCheck {
     bytes += size;
   }
   const count = input.fileCount + added;
-  const tooMany = count > input.maxFiles ? { count, max: input.maxFiles } : null;
+  const tooMany = count > input.maxFiles && added > 0 ? { count, max: input.maxFiles } : null;
   const tooBig =
-    input.maxRepoBytes !== null && bytes > input.maxRepoBytes ? { bytes, max: input.maxRepoBytes } : null;
+    input.maxRepoBytes !== null && bytes > input.maxRepoBytes && bytes > input.totalSize ? { bytes, max: input.maxRepoBytes } : null;
 
   return { conflicts: input.existing ? findConflicts(input.existing, items) : [], tooMany, tooBig, invalid, duplicates };
 }
 
 /**
- * 새 경로(기존에 없던 것)마다 findPathConflict 와 같은 판정을 커밋 뒤 목록(기존 + 새 항목)에 대고 한다.
+ * 새 경로(기존에 없던 것)마다 서버와 같은 판정을 커밋 뒤 목록(기존 + 새 항목)에 대고 한다.
  * 서버처럼 경로마다 목록 전체를 훑으면 5000×5000 이라, 폴더 이름 → 그 아래 첫 파일을 한 번 모아 둔다.
  */
 function findConflicts(existing: ReadonlyMap<string, number>, items: ReadonlyMap<string, number>): PathConflict[] {
