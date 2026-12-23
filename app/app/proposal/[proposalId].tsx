@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import {
   CHANGE_OP_LABEL,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_PROPOSAL_TITLE_LENGTH,
   baseName,
   formatBytes,
   formatRelativeTime,
@@ -40,6 +42,9 @@ import { useAsync } from '../../src/lib/useAsync';
 import { useAuth } from '../../src/state/auth';
 import { fontSize, monoFont, radius, spacing, useTheme } from '../../src/theme';
 
+/** 오류를 보일 자리 — 누른 버튼 가까이. */
+type ErrorPlace = 'comment' | 'action' | 'repropose' | 'edit';
+
 interface ProposalView {
   proposal: ProposalDetail;
   repo: RepoSummary;
@@ -53,10 +58,13 @@ export default function ProposalDetailScreen() {
   const [action, setAction] = useState<string | null>(null);
   // 오류는 누른 자리 가까이에 — 의견 등록 실패는 맨 아래 의견 칸에, 반영·닫기·다시 열기 실패는 그 버튼 줄 위에.
   // (한 곳에만 띄우면 긴 파일 목록 아래에서 의견을 쓰던 사람이 실패를 못 본다.)
-  const [actionError, setActionError] = useState<{ where: 'comment' | 'action' | 'repropose'; message: string } | null>(null);
+  const [actionError, setActionError] = useState<{ where: ErrorPlace; message: string } | null>(null);
   // 닫기를 누르면 이유를 적는 칸을 연다(선택). 이유는 닫은 사람의 의견으로 남아 작성자가 "내 제안"에서 본다.
   const [closing, setClosing] = useState(false);
   const [closeReason, setCloseReason] = useState('');
+
+  /** 제목·설명을 고치는 중이면 적고 있는 값(작성자, 열린 제안). */
+  const [editing, setEditing] = useState<{ title: string; description: string } | null>(null);
 
   const state = useAsync<ProposalView>(async () => {
     const { proposal } = await api.getProposal(proposalId);
@@ -71,14 +79,14 @@ export default function ProposalDetailScreen() {
   const canManage = canMerge || (!!proposal && !!user && user.id === proposal.author.id);
 
   /**
-   * done 은 성공했을 때 띄울 알림. 의견은 바로 위 목록에 생기고 칸이 비워지는 것이 표시라 따로 띄우지 않는다.
+   * 성공했으면 true. done 은 성공했을 때 띄울 알림. 의견은 바로 위 목록에 생기고 칸이 비워지는 것이 표시라 따로 띄우지 않는다.
    *
    * 새 상세를 받을 때까지 action 을 풀지 않는다 — 먼저 풀면 옛 status 로 「저장소에 반영」·「다시 열기」가 잠깐
    * 되살아나, 느린 연결에서 한 번 더 눌러 "이미 처리된 제안" 오류를 보게 된다.
    * (새로 받기가 연결 문제로 실패하면 useAsync 가 옛 data 를 지키므로 그때는 옛 버튼이 다시 보인다 — 서버가 409 로 막는다.)
    */
-  async function run(name: 'merge' | 'close' | 'reopen' | 'comment', fn: () => Promise<unknown>, done?: string) {
-    const where = name === 'comment' ? 'comment' : 'action';
+  async function run(name: 'merge' | 'close' | 'reopen' | 'comment' | 'edit', fn: () => Promise<unknown>, done?: string): Promise<boolean> {
+    const where = name === 'comment' || name === 'edit' ? name : 'action';
     setAction(name);
     setActionError(null);
     try {
@@ -86,6 +94,7 @@ export default function ProposalDetailScreen() {
       // 알림은 기다리기 전에 — 서버에서는 이미 끝난 일이다.
       if (done) notifySuccess(done);
       await state.refresh();
+      return true;
     } catch (err) {
       if (err instanceof ApiError) {
         const conflicts = err.conflicts;
@@ -102,6 +111,7 @@ export default function ProposalDetailScreen() {
       } else {
         setActionError({ where, message: '요청을 처리하지 못했습니다.' });
       }
+      return false;
     } finally {
       setAction(null);
     }
@@ -173,6 +183,19 @@ export default function ProposalDetailScreen() {
     }
   }
 
+  async function saveEdit() {
+    if (!proposal || !editing || !editing.title.trim()) return;
+    const title = editing.title.trim();
+    const description = editing.description.trim();
+    if (title === proposal.title && description === proposal.description) {
+      setEditing(null);
+      return;
+    }
+    const ok = await run('edit', () => api.updateProposal(proposal.id, { title, description }), '제안을 고쳤습니다.');
+    // 새 상세가 온 뒤에 닫는다 — 먼저 닫으면 옛 제목이 잠깐 보인다.
+    if (ok) setEditing(null);
+  }
+
   async function submitComment() {
     if (!proposal || !comment.trim()) return;
     await run('comment', async () => {
@@ -204,7 +227,7 @@ export default function ProposalDetailScreen() {
               <ProposalStatusBadge status={proposal.status} />
               <Caption>#{proposal.number}</Caption>
             </Row>
-            <Title>{proposal.title}</Title>
+            {editing ? null : <Title>{proposal.title}</Title>}
             <Caption>
               {proposal.author.displayName} · {formatRelativeTime(proposal.createdAt)} ·{' '}
               {repo.name}
@@ -217,11 +240,58 @@ export default function ProposalDetailScreen() {
             ) : null}
           </View>
 
-          {proposal.description ? (
-            <Card>
-              <Body>{proposal.description}</Body>
+          {editing ? (
+            <Card style={{ gap: spacing.md }}>
+              <Field label="제목">
+                <Input
+                  value={editing.title}
+                  onChangeText={(title) => setEditing({ ...editing, title })}
+                  maxLength={MAX_PROPOSAL_TITLE_LENGTH}
+                />
+              </Field>
+              <Field label="설명" hint="선택 사항 — 담긴 파일은 바꿀 수 없습니다. 파일을 바꾸려면 새로 제안하세요.">
+                <Input
+                  value={editing.description}
+                  onChangeText={(description) => setEditing({ ...editing, description })}
+                  maxLength={MAX_DESCRIPTION_LENGTH * 4}
+                  multiline
+                  style={{ minHeight: 88, textAlignVertical: 'top' }}
+                />
+              </Field>
+              {actionError?.where === 'edit' ? <ErrorNotice message={actionError.message} /> : null}
+              <Row gap={spacing.sm}>
+                <Button
+                  label="저장"
+                  onPress={() => void saveEdit()}
+                  loading={action === 'edit'}
+                  disabled={!editing.title.trim() || action !== null}
+                />
+                <Button label="취소" variant="ghost" onPress={() => setEditing(null)} disabled={action !== null} />
+              </Row>
             </Card>
-          ) : null}
+          ) : (
+            <>
+              {proposal.description ? (
+                <Card>
+                  <Body>{proposal.description}</Body>
+                </Card>
+              ) : null}
+              {/* 작성자만, 열려 있는 동안만 — 반영·닫힌 제안은 기록이라 서버도 막는다. */}
+              {proposal.status === 'open' && user?.id === proposal.author.id ? (
+                <Button
+                  label="제목·설명 고치기"
+                  icon="create-outline"
+                  variant="ghost"
+                  compact
+                  onPress={() => {
+                    setActionError(null);
+                    setEditing({ title: proposal.title, description: proposal.description });
+                  }}
+                  disabled={action !== null}
+                />
+              ) : null}
+            </>
+          )}
 
           {proposal.status === 'open' && proposal.conflicts.length > 0 ? (
             <Card style={{ backgroundColor: colors.warningSoft, gap: spacing.sm }}>

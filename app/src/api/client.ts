@@ -824,6 +824,10 @@ export const api = {
   getProposal: (proposalId: string) =>
     request<{ proposal: ProposalDetail }>(`/api/proposals/${proposalId}`),
 
+  /** 제목·설명 고치기 — 작성자만, 열린 제안만(서버 판정). */
+  updateProposal: (proposalId: string, payload: { title: string; description: string }) =>
+    request<{ proposal: ProposalDetail }>(`/api/proposals/${proposalId}`, { method: 'PATCH', body: payload }),
+
   commentOnProposal: (proposalId: string, body: string) =>
     request<{ comments: ProposalDetail['comments'] }>(`/api/proposals/${proposalId}/comments`, {
       method: 'POST',
