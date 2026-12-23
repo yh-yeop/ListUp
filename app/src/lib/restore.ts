@@ -1,4 +1,9 @@
+import { MAX_DESCRIPTION_LENGTH } from '@listup/shared';
 import { ApiError, api } from '../api/client';
+import { withPathList } from './pure/fit-message';
+
+/** 제안 설명의 한도 — 서버 routes/proposals.ts 와 같다. */
+const MAX_PROPOSAL_DESCRIPTION = MAX_DESCRIPTION_LENGTH * 4;
 
 /**
  * 되돌리기 — 이력에 있던 내용(blobHash)으로 그 경로를 다시 반영한다. 파일을 다시 올리지 않는다.
@@ -17,7 +22,12 @@ export async function restoreFiles(
   }
   const { proposal } = await api.createProposal(repoId, {
     title: message,
-    description: '변경 이력에 있던 내용으로 되돌립니다.',
+    // 제목의 경로는 한도에 맞춰 줄어들 수 있다 — 온전한 경로는 설명에.
+    description: withPathList(
+      '변경 이력에 있던 내용으로 되돌립니다.',
+      changes.map((change) => change.path),
+      MAX_PROPOSAL_DESCRIPTION,
+    ),
     changes,
   });
   return { kind: 'proposal', proposalId: proposal.id };

@@ -1,8 +1,9 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { MAX_FILE_SIZE } from '@listup/shared';
+import { MAX_COMMIT_MESSAGE_LENGTH, MAX_FILE_SIZE, MAX_PROPOSAL_TITLE_LENGTH } from '@listup/shared';
 import { CONNECTION_FAILED, NO_RESPONSE } from '../lib/connection-error';
 import { recordCaughtError } from '../lib/telemetry';
+import { fitMessage } from '../lib/pure/fit-message';
 import { retryDelayMs, shouldRetryRequest } from '../lib/pure/request-retry';
 import type {
   ApiErrorBody,
@@ -728,9 +729,9 @@ export const api = {
   cancelUpload: (uploadId: string) =>
     request<{ ok: true }>(`/api/uploads/${uploadId}`, { method: 'DELETE' }),
 
-  /** 올려 둔 파일 여러 개를 커밋 하나로 반영한다. blobHash 가 null 이면 삭제. */
   /**
-   * 여러 파일을 스냅샷 하나로. `expect` 는 그 경로의 지금 내용이 이 해시일 때만(null 이면 비어 있을 때만) — 옛 목록으로 만든
+   * 올려 둔 파일 여러 개를 스냅샷 하나로. blobHash 가 null 이면 삭제. 설명은 여기서 한도에 맞춘다 — 경로가 긴 파일도
+   * 지우고 옮기고 되돌릴 수 있게(lib/pure/fit-message). `expect` 는 그 경로의 지금 내용이 이 해시일 때만(null 이면 비어 있을 때만) — 옛 목록으로 만든
    * 커밋이 그 사이 바뀐 파일을 되돌리지 않게(apiLevel 7, 옛 서버는 무시). 어긋나면 409 `details.stale`.
    */
   commitFiles: (
@@ -740,7 +741,7 @@ export const api = {
   ) =>
     request<CommitResult>(`/api/repos/${repoId}/files/commit`, {
       method: 'POST',
-      body: { changes, ...(message ? { message } : {}) },
+      body: { changes, ...(message ? { message: fitMessage(message, MAX_COMMIT_MESSAGE_LENGTH) } : {}) },
     }),
 
   /** 로그인 헤더 없이 받을 수 있는 짧게 사는 링크. archive 면 폴더를 zip 으로. */
@@ -803,13 +804,14 @@ export const api = {
     return { proposals: page.proposals, next: page.next ?? null };
   },
 
+  /** 제목은 여기서 한도에 맞춘다(커밋 설명과 같다). */
   createProposal: (
     repoId: string,
     payload: { title: string; description?: string; changes: { path: string; blobHash: string | null }[] },
   ) =>
     request<{ proposal: ProposalDetail }>(`/api/repos/${repoId}/proposals`, {
       method: 'POST',
-      body: payload,
+      body: { ...payload, title: fitMessage(payload.title, MAX_PROPOSAL_TITLE_LENGTH) },
     }),
 
   getProposal: (proposalId: string) =>

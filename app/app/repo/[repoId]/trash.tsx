@@ -112,7 +112,7 @@ export default function TrashScreen() {
         entries.map((entry) => ({ path: entry.path, blobHash: entry.blobHash })),
         {
           isEditor,
-          message: (one ? `휴지통에서 되돌림: ${entries[0].path}` : `휴지통에서 ${entries.length}개 되돌림`).slice(0, 200),
+          message: one ? `휴지통에서 되돌림: ${entries[0].path}` : `휴지통에서 ${entries.length}개 되돌림`,
         },
       );
       if (result.kind === 'proposal') {

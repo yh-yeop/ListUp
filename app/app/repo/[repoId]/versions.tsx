@@ -106,7 +106,7 @@ export default function VersionsScreen() {
     try {
       const result = await restoreFiles(repoId, [{ path, blobHash: version.blobHash }], {
         isEditor,
-        message: `되돌림: ${path} (${when} 버전)`.slice(0, 200),
+        message: `되돌림: ${path} (${when} 버전)`,
       });
       if (result.kind === 'proposal') {
         router.push(`/proposal/${result.proposalId}`);

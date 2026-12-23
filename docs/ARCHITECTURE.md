@@ -277,6 +277,8 @@ app/
    │  ├─ transfer-report.ts   전송 단계 이름·멈출 수 있는지, 올린 결과·커밋 실패 토스트 문구 ← TransferProgress·repo/[repoId]/index·compare
    │  ├─ preview.ts           미리 볼 수 있는 파일인지(형식·크기), 앞뒤 파일, 글자 방식(UTF-8·EUC-KR) 읽기 ← repo/[repoId]/preview·index·SearchResults
    │  ├─ upload-check.ts      올리기 전 검사 — 파일·폴더 이름 겹침, 파일 수·용량 한도(서버 services/snapshots.ts · services/limits.ts 와 같은 규칙) ← repo/[repoId]/index·compare
+   │  ├─ upload-check.ts      올리기 전 검사 — 파일·폴더 이름 겹침, 파일 수·용량 한도(서버 findPathConflict·manifestBytes 와 같은 규칙) ← repo/[repoId]/index·compare
+   │  ├─ fit-message.ts       커밋 설명·제안 제목을 서버 한도(200·120자)에 — 가운데를 줄여 파일 이름을 남김, 제안 설명에 온전한 경로 ← api/client·restore
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search
