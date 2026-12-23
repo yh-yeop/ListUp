@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import qrcode from 'qrcode-terminal';
 import { spawnNpm } from './run-npm.mjs';
+import { killTree, ownGroup, portProblem, waitForServer } from './server-process.mjs';
 import { ROOT, describe, inspect } from './tunnel.mjs';
 
 const argv = process.argv.slice(2);
@@ -36,6 +37,13 @@ const say = (msg) => console.log(msg);
 if (has('check')) {
   say(describe());
   process.exit(0);
+}
+
+// 포트가 막혀 있으면 웹을 몇 분 빌드하기 전에 알린다.
+const problem = await portProblem(PORT, process.env.LISTUP_HOST);
+if (problem) {
+  console.error(problem);
+  process.exit(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -97,34 +105,44 @@ if (needBuild && !has('no-build')) {
 const server = spawnNpm(['run', 'start', '--workspace', '@listup/server'], {
   stdio: ['ignore', 'inherit', 'inherit'],
   cwd: ROOT,
-  env: { ...process.env, NODE_ENV: process.env.NODE_ENV ?? 'production' },
+  // --port 로 준 포트도 서버에 가게 — 안 넘기면 서버는 4000 에 뜨고 여기서는 다른 포트를 기다린다.
+  env: { ...process.env, NODE_ENV: process.env.NODE_ENV ?? 'production', LISTUP_PORT: String(PORT) },
+  detached: ownGroup,
 });
+const serverExited = new Promise((resolve) => {
+  server.on('exit', (code, signal) => resolve(code ?? signal));
+  server.on('error', (err) => resolve(err.message));
+});
+
+let tunnel = null;
+let stopping = false;
+const stop = (code = 0) => {
+  if (stopping) return;
+  stopping = true;
+  tunnel?.kill();
+  killTree(server);
+  process.exit(code);
+};
+// SIGHUP 은 창을 닫았을 때.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop());
 
 const health = `http://localhost:${PORT}/api/health`;
 say(`서버가 뜨기를 기다립니다… (${health})`);
-
-let up = false;
-for (let i = 0; i < 90 && !up; i += 1) {
-  await new Promise((r) => setTimeout(r, 1000));
-  try {
-    const res = await fetch(health, { signal: AbortSignal.timeout(2000) });
-    up = res.ok;
-  } catch {
-    // 아직 안 떴다.
-  }
+const failure = await waitForServer(health, serverExited);
+if (failure) {
+  console.error(`\n${failure} 위 오류를 확인하세요.`);
+  stop(1);
 }
-if (!up) {
-  console.error('\n서버가 90초 안에 뜨지 않았습니다. 위 오류를 확인하세요.');
-  server.kill();
-  process.exit(1);
-}
+void serverExited.then((code) => {
+  if (stopping) return;
+  console.error(`\n서버가 멈췄습니다 (${code}).`);
+  stop(1);
+});
 say('서버 준비 완료.\n');
 
 // ---------------------------------------------------------------------------
 // 4. 공개 주소 — --tunnel 일 때만.
 // ---------------------------------------------------------------------------
-let tunnel = null;
-
 function announce(url, note) {
   say('');
   say(`  ${url}`);
@@ -140,8 +158,7 @@ if (has('tunnel')) {
     console.error(`공개 방식(${state.mode})을 쓸 수 없습니다:`);
     for (const b of state.blockers) console.error(`  - ${b}`);
     console.error('\n`npm run serve -- --check` 로 상태를 볼 수 있습니다.');
-    server.kill();
-    process.exit(1);
+    stop(1);
   }
 
   if (state.mode === 'quick') {
@@ -175,31 +192,10 @@ if (has('tunnel')) {
     });
     if (code !== 0) {
       console.error('\nTailscale Funnel 을 켜지 못했습니다. 위 안내를 확인하세요.');
-      server.kill();
-      process.exit(1);
+      stop(1);
     }
     announce(`https://${state.hostname}`, '고정 주소입니다. 끄려면: tailscale funnel --https=443 off');
   }
 } else {
   announce(`http://localhost:${PORT}`, '이 PC 에서만 열립니다. 밖에서 쓰려면 --tunnel 을 붙이세요.');
 }
-
-// ---------------------------------------------------------------------------
-// 5. 정리
-// ---------------------------------------------------------------------------
-let stopping = false;
-const stop = () => {
-  if (stopping) return;
-  stopping = true;
-  tunnel?.kill();
-  server.kill();
-  process.exit(0);
-};
-process.on('SIGINT', stop);
-process.on('SIGTERM', stop);
-server.on('exit', (code) => {
-  if (!stopping) {
-    console.error(`\n서버가 멈췄습니다 (${code}).`);
-    stop();
-  }
-});

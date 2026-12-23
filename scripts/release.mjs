@@ -65,7 +65,7 @@ copy('docs', 'docs');
 
 // 실행에 필요한 스크립트만. release.mjs 는 만드는 쪽 도구라 뺀다.
 fs.mkdirSync(path.join(STAGE, 'scripts'), { recursive: true });
-for (const name of ['serve.mjs', 'tunnel.mjs', 'run-npm.mjs', 'sync-folder.mjs']) {
+for (const name of ['serve.mjs', 'server-process.mjs', 'tunnel.mjs', 'run-npm.mjs', 'sync-folder.mjs']) {
   copy(`scripts/${name}`, `scripts/${name}`);
 }
 
