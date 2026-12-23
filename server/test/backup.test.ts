@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { openDb, type Db } from '../../server/src/db/index.ts';
-import { copyBlobs, runBackup } from '../src/backup.ts';
+import { openDb, type Db } from '../src/db/index.ts';
+import { copyBlobs, runBackup } from '../src/services/backup.ts';
+import { createHarness, createRepo, signup, uploadFile } from './helpers.ts';
 
 let dir: string;
 let blobs: string;
@@ -140,5 +142,40 @@ describe('백업', () => {
     fs.writeFileSync(path.join(out, 'listup-20260101-000000.db.part'), '강제로 꺼졌다');
     const result = await runBackup(db, blobs, out);
     assert.deepEqual(names(out), [a, b, path.basename(result.file)].sort());
+  });
+});
+
+describe('npm run backup', () => {
+  const run = (data: string, ...args: string[]) =>
+    spawnSync(process.execPath, ['--import', 'tsx', 'src/backup.ts', ...args], {
+      cwd: path.resolve(import.meta.dirname, '..'),
+      env: { ...process.env, LISTUP_DATA_DIR: data, INIT_CWD: data },
+      encoding: 'utf8',
+    });
+
+  test('폴더를 적으면 파일 내용까지 담고, 그 백업으로 서버를 열면 그대로 받아진다', async () => {
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'listup-cli-'));
+    try {
+      const h = await createHarness({ dbPath: path.join(data, 'listup.db'), blobDir: path.join(data, 'blobs') });
+      const user = await signup(h.app, '주인');
+      const repoId = await createRepo(h.app, user, '저장소');
+      await uploadFile(h.app, user, repoId, '사진.txt', '소중한 내용');
+      const done = run(data, 'out');
+      assert.equal(done.status, 0, done.stderr);
+      assert.equal(run(data, 'thin', '--db-only').status, 0);
+      assert.equal(fs.existsSync(path.join(data, 'thin', 'blobs')), false);
+      assert.equal(run(data, 'x', '--dbonly').status, 1, '모르는 옵션은 조용히 넘기지 않는다');
+      await h.close();
+
+      const out = path.join(data, 'out');
+      const copy = fs.readdirSync(out).find((name) => name.endsWith('.db'))!;
+      const restored = await createHarness({ dbPath: path.join(out, copy), blobDir: path.join(out, 'blobs') });
+      const token = (await restored.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: user.email, password: 'password1234' } })).json().token;
+      const raw = await restored.app.inject({ url: `/api/repos/${repoId}/raw?path=${encodeURIComponent('사진.txt')}`, headers: { authorization: `Bearer ${token}` } });
+      assert.equal(raw.body, '소중한 내용');
+      await restored.close();
+    } finally {
+      fs.rmSync(data, { recursive: true, force: true });
+    }
   });
 });

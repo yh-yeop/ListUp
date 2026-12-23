@@ -11,7 +11,7 @@ import { openDb, type Db } from '../../server/src/db/index.ts';
 import { normalizeLoginId } from '../../server/src/lib/auth.ts';
 import { findUsers, issueResetCode } from '../../server/src/services/password-reset.ts';
 import { startServer, type RunningServer } from '../../server/src/start.ts';
-import { runBackup } from './backup.ts';
+import { runBackup } from '../../server/src/services/backup.ts';
 import type { ServerRequest, ServerReply } from './protocol.ts';
 
 // utilityProcess 안에서만 있는 통로.

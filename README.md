@@ -242,12 +242,17 @@ npm run server        # http://localhost:4000
 키를 지정하지 않으면 서버를 다시 켤 때마다 새 키가 만들어져 모두 로그아웃됩니다.
 운영에서는 `NODE_ENV=production` 일 때 키가 없으면 아예 뜨지 않습니다.
 
-백업은 파일 복사가 아니라 아래 명령으로 합니다 (WAL 모드라 실행 중인 DB 파일을 그냥 복사하면
-최근 변경이 빠집니다). `blobs/` 디렉터리는 별도로 복사하세요.
+백업은 아래 명령으로 합니다. 서버가 켜져 있어도 됩니다(PC 앱은 「서버」 화면의 백업 버튼). 실행 중인 DB 파일을 그냥
+복사하면 최근 변경이 빠집니다.
 
 ```bash
-npm run backup -- ./backups     # ./backups/listup-<날짜시각>.db 생성
+npm run backup -- /백업/listup            # DB(listup-<날짜시각>.db)와 올린 파일(blobs/) 전부. 다시 하면 새 파일만 더합니다
+npm run backup -- /백업/listup --db-only  # DB 만 — 목록과 이력은 있지만 파일 내용은 없습니다
 ```
+
+되돌리려면 서버를 끄고, 데이터 폴더의 `listup.db-wal`·`listup.db-shm` 을 지운 뒤 백업한 `listup-<날짜시각>.db` 를
+`listup.db` 로, `blobs/` 를 데이터 폴더의 `blobs/` 로 복사하고 켭니다. 인증 비밀(`LISTUP_AUTH_SECRET` 또는
+`auth-secret.txt`)은 백업에 넣지 않으므로, 새 PC 로 옮기면 모두 한 번씩 다시 로그인합니다.
 
 서버를 업데이트하고 처음 켤 때 DB 모양이 바뀌면, 바꾸기 전 사본을 옆에 하나 남깁니다(`listup.db.before-v<N>.bak`).
 옛 버전으로 돌아가려면 서버를 끄고 `listup.db-wal`·`listup.db-shm` 을 지운 뒤 이 파일을 `listup.db` 로 바꿔 놓으세요.

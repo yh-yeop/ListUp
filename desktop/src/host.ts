@@ -6,7 +6,7 @@ import { createSocket } from 'node:dgram';
 import { app, powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron';
 import type { HostSettingsPatch, HostState, HostStatus } from '@listup/shared';
 import { ensureAuthSecret } from '../../server/src/lib/secret.ts';
-import type { BackupResult } from './backup.ts';
+import type { BackupResult } from '../../server/src/services/backup.ts';
 import { nextRestart } from './host-policy.ts';
 import type { ServerReply, ServerRequest } from './protocol.ts';
 import { cleanServerName, dataDirOf, readSettings, settingsForDisplay, settingsNotice, writeSettings, type Settings } from './settings.ts';

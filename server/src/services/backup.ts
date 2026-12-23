@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import type { Db } from '../../server/src/db/index.ts';
+import type { Db } from '../db/index.ts';
 
 /**
- * 백업 — DB 사본과 blob 파일을 한 폴더에 담는다. 서버 프로세스(server-entry.ts)가 부른다.
+ * 백업 — DB 사본과 blob 파일을 한 폴더에 담는다. PC 앱의 서버 프로세스(desktop/src/server-entry.ts)와 `npm run backup`(src/backup.ts)이 쓴다.
  *
  * blob 은 내용 주소라 이름이 같으면 내용도 같다 — 같은 폴더에 다시 담으면 새 파일만 복사한다.
  */
@@ -101,7 +101,7 @@ export async function copyBlobs(from: string, dest: string, signal?: AbortSignal
   return result;
 }
 
-/** DB 가 가리키는 blob 해시 — 지금 목록·이력(앞뒤 값)·제안. GC 가 참조로 치는 곳(server/src/services/gc.ts)과 같다. */
+/** DB 가 가리키는 blob 해시 — 지금 목록·이력(앞뒤 값)·제안. GC 가 참조로 치는 곳(services/gc.ts)과 같다. */
 function referencedBlobs(file: string): string[] {
   const db = new Database(file, { fileMustExist: true });
   try {
@@ -126,6 +126,21 @@ function timestamp(date: Date): string {
     `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
     `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
   );
+}
+
+/** DB 사본만 `listup-<시각>.db` 로. 다 쓴 뒤에야 그 이름이 된다. */
+export async function backupDb(db: Db, dir: string): Promise<string> {
+  await fsp.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `listup-${timestamp(new Date())}.db`);
+  const part = `${file}${PART_SUFFIX}`;
+  try {
+    await db.backup(part);
+    await fsp.rename(part, file);
+  } catch (err) {
+    await fsp.rm(part, { force: true }).catch(() => {});
+    throw err;
+  }
+  return file;
 }
 
 /**

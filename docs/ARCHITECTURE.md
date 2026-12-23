@@ -426,7 +426,6 @@ desktop/src/
 ├─ host.ts          이 PC 서버 — utilityProcess 관리, 상태·로그(logs/server.log 에도, 1MB 회전), 재설정 코드·백업 요청
 ├─ host-policy.ts   서버를 저절로 켤지의 판단 — 순수 함수 (설정을 못 읽었으면 켜지 않는다, 멈추면 10분에 세 번까지 다시)
 ├─ server-entry.ts  utilityProcess 안에서 startServer (server/src/start.ts) + main 의 요청 처리
-├─ backup.ts        백업 — blob 을 비동기로(크기가 다르면 다시, .part 로 쓴 뒤 이름 바꾸기) DB 사본 앞뒤로 두 번 담고, 빠진 파일을 센다
 ├─ deep-link.ts     초대 링크(listup://join) → 앱 안의 경로
 ├─ tunnel.ts        공개 주소 — Tailscale Funnel(--bg) / Cloudflare 빠른 터널
 ├─ folders.ts       내 폴더와 비교 — 대화상자로 고른 폴더 안만 훑기·조각 읽기·받아 쓰기
