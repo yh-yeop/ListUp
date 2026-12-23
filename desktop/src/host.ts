@@ -6,6 +6,7 @@ import { createSocket } from 'node:dgram';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import type { HostSettingsPatch, HostState, HostStatus } from '@listup/shared';
 import { ensureAuthSecret } from '../../server/src/lib/secret.ts';
+import type { BackupResult } from './backup.ts';
 import type { ServerReply, ServerRequest } from './protocol.ts';
 import { cleanServerName, dataDirOf, readSettings, settingsNotice, writeSettings } from './settings.ts';
 import { Tunnel } from './tunnel.ts';
@@ -112,6 +113,8 @@ export class Host extends EventEmitter {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private primaryAddress: string | null = null;
+  /** 돌고 있는 백업. 끝날 때까지 서버를 끄거나 앱을 끝내지 않는다. */
+  private backing: Promise<BackupResult> | null = null;
 
   constructor(private readonly paths: HostPaths) {
     super();
@@ -145,6 +148,15 @@ export class Host extends EventEmitter {
 
   get running(): boolean {
     return this.state === 'running' || this.state === 'starting';
+  }
+
+  get backingUp(): boolean {
+    return this.backing !== null;
+  }
+
+  /** 돌고 있는 백업이 (잘 됐든 못 됐든) 끝날 때까지 기다린다. */
+  async backupDone(): Promise<void> {
+    await this.backing?.catch(() => {});
   }
 
   logs(): string[] {
@@ -288,7 +300,12 @@ export class Host extends EventEmitter {
     return this.status();
   }
 
-  async stop(): Promise<HostStatus> {
+  /** 돌고 있는 백업은 끝까지 기다렸다 끈다. `force` 면 그만두게 한다 — 끊긴 백업은 `.db` 이름으로 남지 않는다. */
+  async stop({ force = false }: { force?: boolean } = {}): Promise<HostStatus> {
+    if (!force && this.backing) {
+      this.log('백업이 끝나면 서버를 끕니다.\n');
+      await this.backupDone();
+    }
     const child = this.child;
     if (!child) {
       if (this.state === 'error') this.setState('stopped');
@@ -344,8 +361,20 @@ export class Host extends EventEmitter {
     return this.request({ type: 'find-users', query });
   }
 
-  backup(dir: string): Promise<string> {
-    return this.request({ type: 'backup', dir });
+  async backup(dir: string): Promise<BackupResult> {
+    if (this.backing) throw new Error('이미 백업하는 중입니다. 끝난 뒤에 다시 해 주세요.');
+    this.backing = this.request<BackupResult>({ type: 'backup', dir });
+    try {
+      const result = await this.backing;
+      this.log(
+        `백업 완료: ${result.file} — 새로 담은 파일 ${result.copied}개, 이미 있던 파일 ${result.kept}개` +
+          (result.missing > 0 ? `, 서버 데이터에 없어 빠진 파일 ${result.missing}개` : '') +
+          '\n',
+      );
+      return result;
+    } finally {
+      this.backing = null;
+    }
   }
 
   async update(patch: HostSettingsPatch): Promise<HostStatus> {

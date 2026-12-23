@@ -396,6 +396,7 @@ desktop/src/
 ├─ protocol.ts      IPC 채널 이름(main ↔ 창)과 main ↔ 서버 프로세스 메시지 타입
 ├─ host.ts          이 PC 서버 — utilityProcess 관리, 상태·로그(logs/server.log 에도, 1MB 회전), 재설정 코드·백업 요청
 ├─ server-entry.ts  utilityProcess 안에서 startServer (server/src/start.ts) + main 의 요청 처리
+├─ backup.ts        백업 — blob 을 비동기로(크기가 다르면 다시, .part 로 쓴 뒤 이름 바꾸기) DB 사본 앞뒤로 두 번 담고, 빠진 파일을 센다
 ├─ tunnel.ts        공개 주소 — Tailscale Funnel(--bg) / Cloudflare 빠른 터널
 ├─ folders.ts       내 폴더와 비교 — 대화상자로 고른 폴더 안만 훑기·조각 읽기·받아 쓰기
 ├─ settings.ts      포트·공개 방식·자동 켜기·데이터 폴더 (앱 데이터 폴더의 settings.json)

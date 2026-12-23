@@ -45,7 +45,7 @@ Electron 실행 파일이 필요 없으면 `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm 
 ```
 npm run check:sync    # 문서·코드 짝 (env 표·버전·릴리즈 노트·공개 금지 패턴·구조 블록). 표준 node 만
 npm run typecheck     # server + app + desktop
-npm test              # 서버 테스트(HTTP 수준) + 앱 순수 로직(app/test) — 둘 다 node:test + tsx
+npm test              # 서버 테스트(HTTP 수준) + 앱 순수 로직(app/test) + MCP + PC 앱·스크립트 — 모두 node:test + tsx
 npm run test:e2e      # 웹 흐름 — 웹을 두 모드로 빌드해 브라우저로. 임시 DB·빈 포트
 npm run test:desktop  # PC 앱 흐름 — 실제 Electron
 npm run test:android  # 안드로이드 흐름 — 에뮬레이터 + 시험용 APK
@@ -56,6 +56,7 @@ npm run test:android  # 안드로이드 흐름 — 에뮬레이터 + 시험용 A
   **앱 화면·서버 흐름을 고쳤으면 반드시 돌린다.**
 - `npm test` 의 앱 쪽(`app/test/`)은 `app/src/lib/pure/` 만 불러온다 — 화면·저장소·네트워크는 e2e 몫이다.
   로직을 고쳤으면 수정 전 코드에서 실패하는 사례를 하나 넣는다.
+- `npm test` 의 PC 앱·스크립트 쪽은 `desktop/test/`(Electron 은 `electron-stub.ts` 로 대신한다)·`scripts/test/` 다(`npm run test:pc`).
 - `test:desktop` 은 Electron 실행 파일이 있어야 한다(위 SKIP 으로 설치했으면 못 돈다).
 - `test:android` 는 Android SDK·에뮬레이터·JDK 와 **정식 서명 키**(`~/.listup`)가 있어야 한다 — 시험용 APK 도 같은 키로 서명한다.
 

@@ -172,19 +172,48 @@ function showWindow(url: string | null = null): void {
   win.focus();
 }
 
+/** 백업하는 중이면 끝내기 전에 묻는다. 끝내도 되면 'wait'(백업이 끝난 뒤) 나 'now', 아니면 null. */
+async function askWhileBackingUp(action: string): Promise<'wait' | 'now' | null> {
+  if (!host.backingUp) return 'now';
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    title: 'ListUp',
+    message: '백업하는 중입니다',
+    detail: `지금 ${action} 이번 백업은 완성되지 않습니다. 이전 백업은 그대로 남습니다.`,
+    buttons: ['백업이 끝난 뒤에', '지금 바로', '취소'],
+    defaultId: 0,
+    cancelId: 2,
+  };
+  // 트레이에서 끝낼 때는 창이 숨어 있다 — 숨은 창에 붙이면 물음도 보이지 않는다.
+  const { response } = await (win?.isVisible() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  return response === 0 ? 'wait' : response === 1 ? 'now' : null;
+}
+
 async function quit(): Promise<void> {
   if (quitting) return;
   quitting = true;
-  await host.stop();
+  const choice = await askWhileBackingUp('끝내면');
+  if (choice === null) {
+    quitting = false;
+    // 창을 닫아서 온 길이면 창이 없다 — 앱이 안 보이는 채로 남지 않게 다시 연다.
+    showWindow();
+    return;
+  }
+  await host.stop({ force: choice === 'now' });
   app.quit();
 }
 
 /** 받아 둔 새 버전을 설치한다 — 서버를 먼저 깔끔히 끄고, 켜 있었으면 다시 켜지게 적어 둔다. */
 async function installUpdate(): Promise<void> {
   if (updater.getState().status !== 'ready' || quitting) return;
-  if (host.running) writeSettings({ resumeServerAfterUpdate: true });
   quitting = true;
-  await host.stop();
+  const choice = await askWhileBackingUp('설치하면');
+  if (choice === null) {
+    quitting = false;
+    return;
+  }
+  if (host.running) writeSettings({ resumeServerAfterUpdate: true });
+  await host.stop({ force: choice === 'now' });
   if (!updater.install()) {
     // 설치를 시작하지 못했다 — 앱은 그대로 둔다.
     quitting = false;
@@ -248,7 +277,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.hostBackup, async () => {
     const picked = await pickFolder({ title: '백업을 담을 폴더' });
     if (picked.canceled || !picked.filePaths[0]) return null;
-    await host.backup(picked.filePaths[0]);
+    const { missing } = await host.backup(picked.filePaths[0]);
+    if (missing > 0) {
+      throw new Error(`백업은 담았지만, 서버 데이터 폴더에 없는 파일 ${missing}개가 빠졌습니다. 디스크를 점검하고 이전 백업을 지우지 마세요.`);
+    }
     return picked.filePaths[0];
   });
   ipcMain.handle(IPC.hostChooseData, async () => {

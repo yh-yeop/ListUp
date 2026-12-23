@@ -1,0 +1,176 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import type { Db } from '../../server/src/db/index.ts';
+
+/**
+ * 백업 — DB 사본과 blob 파일을 한 폴더에 담는다. 서버 프로세스(server-entry.ts)가 부른다.
+ *
+ * blob 은 내용 주소라 이름이 같으면 내용도 같다 — 같은 폴더에 다시 담으면 새 파일만 복사한다.
+ */
+
+/** 복사하는 동안의 이름. 다 쓴 뒤에야 진짜 이름이 되므로, 이 꼴로 남은 것은 끊긴 복사다. */
+const PART_SUFFIX = '.part';
+
+export interface BlobCopyResult {
+  copied: number;
+  /** 이미 같은 크기로 담겨 있던 것. */
+  kept: number;
+  /** 훑는 사이 없어진 것 (서버의 GC 가 지웠다). */
+  gone: number;
+}
+
+export interface BackupResult extends BlobCopyResult {
+  file: string;
+  /** DB 사본이 가리키는데 담지 못한 blob — 서버 데이터에 이미 없던 것이다. */
+  missing: number;
+}
+
+const isGone = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
+
+/** 폴더 안의 항목. 없는 폴더면 null. */
+async function list(dir: string): Promise<fs.Dirent[] | null> {
+  try {
+    return await fsp.readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if (isGone(err)) return null;
+    throw err;
+  }
+}
+
+/** 내용을 디스크까지 내린 뒤 이름을 바꾼다 — 도중에 꺼져도 반쯤 쓴 파일이 진짜 이름으로 남지 않게. */
+async function copyWhole(src: string, dest: string): Promise<void> {
+  const part = `${dest}${PART_SUFFIX}`;
+  try {
+    await fsp.copyFile(src, part);
+    const handle = await fsp.open(part, 'r+');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fsp.rename(part, dest);
+  } catch (err) {
+    await fsp.rm(part, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * blob 폴더를 dest 로 복사한다. 비동기라 켜 둔 서버가 그동안에도 응답한다(예전의 cpSync 는 다 끝날 때까지 멈췄다).
+ *
+ * 이름이 있어도 크기가 다르면 다시 복사한다 — 지난 백업이 끊겨 반쪽만 남은 파일이다. 올리는 중인 조각(tmp/)은 담지 않고,
+ * 끊긴 복사가 남긴 .part 는 지운다. 다른 파일은 dest 에서 지우지 않는다.
+ */
+export async function copyBlobs(from: string, dest: string, signal?: AbortSignal): Promise<BlobCopyResult> {
+  const result: BlobCopyResult = { copied: 0, kept: 0, gone: 0 };
+  const walk = async (src: string, out: string, top: boolean): Promise<void> => {
+    const entries = await list(src);
+    if (!entries) return;
+    await fsp.mkdir(out, { recursive: true });
+    for (const old of (await list(out)) ?? []) {
+      if (old.isFile() && old.name.endsWith(PART_SUFFIX)) await fsp.rm(path.join(out, old.name), { force: true });
+    }
+    for (const entry of entries) {
+      signal?.throwIfAborted();
+      const source = path.join(src, entry.name);
+      const target = path.join(out, entry.name);
+      if (entry.isDirectory()) {
+        if (!(top && entry.name === 'tmp')) await walk(source, target, false);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      try {
+        const { size } = await fsp.stat(source);
+        const existing = await fsp.stat(target).catch(() => null);
+        if (existing?.isFile() && existing.size === size) {
+          result.kept += 1;
+          continue;
+        }
+        await copyWhole(source, target);
+        result.copied += 1;
+      } catch (err) {
+        // 원본이 없어진 것만 넘어간다. 받는 쪽 폴더가 사라진 것(뽑힌 외장 디스크)도 ENOENT 라 갈라 본다.
+        if (!isGone(err) || fs.existsSync(source)) throw err;
+        result.gone += 1;
+      }
+    }
+  };
+  await walk(from, dest, true);
+  return result;
+}
+
+/** DB 가 가리키는 blob 해시 — 지금 목록·이력(앞뒤 값)·제안. GC 가 참조로 치는 곳(server/src/services/gc.ts)과 같다. */
+function referencedBlobs(file: string): string[] {
+  const db = new Database(file, { fileMustExist: true });
+  try {
+    return db
+      .prepare<[], string>(
+        `SELECT blob_hash FROM repo_files WHERE blob_hash IS NOT NULL
+         UNION SELECT blob_hash FROM snapshot_changes WHERE blob_hash IS NOT NULL
+         UNION SELECT prev_blob_hash FROM snapshot_changes WHERE prev_blob_hash IS NOT NULL
+         UNION SELECT blob_hash FROM proposal_changes WHERE blob_hash IS NOT NULL`,
+      )
+      .pluck()
+      .all();
+  } finally {
+    db.close();
+  }
+}
+
+/** 파일명에 쓰는 로컬 시각: YYYYMMDD-HHmmss */
+function timestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+  );
+}
+
+/**
+ * DB 는 온라인 백업 API 로(WAL 이라 파일 복사로는 최근 변경이 빠진다), blob 은 **앞뒤로 두 번** 담는다.
+ *
+ * DB 사본을 뜬 뒤에만 담으면, 복사하는 동안 저장소가 지워지고 GC 가 돌아 사본이 가리키는 파일이 먼저 사라질 수 있다.
+ * 먼저 한 번 담아 두면 그런 옛 파일은 이미 들어 있고, 그 사이 올라온 새 파일은 GC 가 유예 시간 동안 지우지 않으므로
+ * 두 번째에 담긴다. 두 번째는 대개 크기만 견주고 끝난다.
+ *
+ * DB 사본도 다 담은 뒤에야 진짜 이름이 된다 — `listup-<시각>.db` 가 있으면 끝까지 된 백업이다.
+ */
+export async function runBackup(db: Db, blobDir: string, dir: string, signal?: AbortSignal): Promise<BackupResult> {
+  await fsp.mkdir(dir, { recursive: true });
+  for (const old of (await list(dir)) ?? []) {
+    if (/^listup-\d{8}-\d{6}\.db\.part/.test(old.name)) await fsp.rm(path.join(dir, old.name), { force: true });
+  }
+  const file = path.join(dir, `listup-${timestamp(new Date())}.db`);
+  const part = `${file}${PART_SUFFIX}`;
+  const blobs = path.join(dir, 'blobs');
+  try {
+    const first = await copyBlobs(blobDir, blobs, signal);
+    await db.backup(part);
+    const second = await copyBlobs(blobDir, blobs, signal);
+
+    let missing = 0;
+    for (const hash of referencedBlobs(part)) {
+      signal?.throwIfAborted();
+      const held = await fsp.access(path.join(blobs, hash.slice(0, 2), hash.slice(2, 4), hash)).then(
+        () => true,
+        () => false,
+      );
+      if (!held) missing += 1;
+    }
+    await fsp.rename(part, file);
+    return {
+      file,
+      copied: first.copied + second.copied,
+      kept: first.kept,
+      gone: first.gone + second.gone,
+      missing,
+    };
+  } catch (err) {
+    for (const name of [part, `${part}-wal`, `${part}-shm`, `${part}-journal`]) {
+      await fsp.rm(name, { force: true }).catch(() => {});
+    }
+    throw err;
+  }
+}
