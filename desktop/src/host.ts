@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createSocket } from 'node:dgram';
-import { app, utilityProcess, type UtilityProcess } from 'electron';
+import { app, powerSaveBlocker, utilityProcess, type UtilityProcess } from 'electron';
 import type { HostSettingsPatch, HostState, HostStatus } from '@listup/shared';
 import { ensureAuthSecret } from '../../server/src/lib/secret.ts';
 import type { BackupResult } from './backup.ts';
+import { nextRestart } from './host-policy.ts';
 import type { ServerReply, ServerRequest } from './protocol.ts';
 import { cleanServerName, dataDirOf, readSettings, settingsForDisplay, settingsNotice, writeSettings, type Settings } from './settings.ts';
 import { Tunnel } from './tunnel.ts';
@@ -101,7 +102,7 @@ function formatLogLine(line: string): string {
   }
 }
 
-/** 이 PC 에서 여는 서버 — 서버 프로세스, 공개 주소, 설정을 묶는다. `change` 이벤트로 상태를 알린다. */
+/** 이 PC 에서 여는 서버 — 서버 프로세스, 공개 주소, 설정을 묶는다. `change` 이벤트로 상태를, `notice` 로 창 밖에서도 알릴 일을 알린다. */
 export class Host extends EventEmitter {
   private child: UtilityProcess | null = null;
   private state: HostState = 'stopped';
@@ -115,6 +116,11 @@ export class Host extends EventEmitter {
   private primaryAddress: string | null = null;
   /** 돌고 있는 백업. 끝날 때까지 서버를 끄거나 앱을 끝내지 않는다. */
   private backing: Promise<BackupResult> | null = null;
+  /** 멈춘 서버를 다시 켠 때(ms)들과, 다시 켜려고 기다리는 타이머. */
+  private restarts: number[] = [];
+  private restartTimer: NodeJS.Timeout | null = null;
+  /** 서버가 도는 동안 PC 가 잠들지 않게 잡아 둔 것. */
+  private awake: number | null = null;
 
   constructor(private readonly paths: HostPaths) {
     super();
@@ -150,6 +156,11 @@ export class Host extends EventEmitter {
     return this.state === 'running' || this.state === 'starting';
   }
 
+  /** 돌고 있거나, 멈춰서 곧 다시 켤 참인지 — 창을 닫아도 앱을 끝내지 않는다. */
+  get keepsRunning(): boolean {
+    return this.running || this.restartTimer !== null;
+  }
+
   get backingUp(): boolean {
     return this.backing !== null;
   }
@@ -170,7 +181,40 @@ export class Host extends EventEmitter {
   private setState(state: HostState, error: string | null = null): void {
     this.state = state;
     this.error = error;
+    this.holdAwake(this.keepsRunning);
     this.emitChange();
+  }
+
+  /** 화면은 꺼져도 되지만, PC 가 절전에 들어가면 들어와 있던 사람들이 끊긴다. */
+  private holdAwake(on: boolean): void {
+    if (on && this.awake === null) this.awake = powerSaveBlocker.start('prevent-app-suspension');
+    else if (!on && this.awake !== null) {
+      powerSaveBlocker.stop(this.awake);
+      this.awake = null;
+    }
+  }
+
+  private cancelRestart(): void {
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+  }
+
+  /** 켜 둔 서버가 멈췄거나 다시 켜기에 실패했다. 잠시 뒤 다시 켜고, 자꾸 멈추면 그만두고 알린다. */
+  private crashed(reason: string): void {
+    const plan = nextRestart(this.restarts, Date.now());
+    this.restarts = plan.restarts;
+    if (plan.delayMs === null) {
+      this.setState('error', `${reason} 여러 번 다시 켜 봤지만 계속 멈춰 그만두었습니다.`);
+      this.emit('notice', { title: 'ListUp 서버가 꺼져 있습니다', body: this.error });
+      return;
+    }
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      void this.launch(true);
+    }, plan.delayMs);
+    this.setState('error', `${reason} ${plan.delayMs / 1000}초 뒤에 다시 켭니다.`);
+    // 이어지는 실패마다 알리지는 않는다 — 다음 알림은 그만둘 때.
+    if (plan.restarts.length === 1) this.emit('notice', { title: 'ListUp 서버가 멈췄습니다', body: this.error });
   }
 
   private log(text: string): void {
@@ -232,6 +276,20 @@ export class Host extends EventEmitter {
 
   async start(): Promise<HostStatus> {
     if (this.running) return this.status();
+    if (this.state === 'stopping') throw new Error('서버를 끄는 중입니다. 다 꺼진 뒤에 다시 켜 주세요.');
+    this.cancelRestart();
+    this.restarts = [];
+    return this.launch(false);
+  }
+
+  /** 서버 프로세스를 띄우고 준비될 때까지 기다린다. `again` 은 멈춘 것을 저절로 다시 켜는 중인지. */
+  private async launch(again: boolean): Promise<HostStatus> {
+    const failed = (err: unknown): HostStatus => {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (again) this.crashed(reason);
+      else this.setState('error', reason);
+      return this.status();
+    };
     this.setState('starting');
     void this.refreshAddress();
 
@@ -241,8 +299,7 @@ export class Host extends EventEmitter {
       settings = readSettings();
       child = this.fork('serve');
     } catch (err) {
-      this.setState('error', err instanceof Error ? err.message : String(err));
-      return this.status();
+      return failed(err);
     }
     this.child = child;
     child.stdout?.on('data', (chunk: Buffer) => this.log(chunk.toString()));
@@ -285,17 +342,21 @@ export class Host extends EventEmitter {
       for (const waiting of this.pending.values()) waiting.reject(new Error('서버가 꺼졌습니다.'));
       this.pending.clear();
       if (this.state === 'stopping') this.setState('stopped');
-      else if (this.state === 'running') this.setState('error', `서버가 예기치 않게 멈췄습니다 (${code}). 로그를 확인하세요.`);
+      else if (this.state === 'running') this.crashed(`서버가 예기치 않게 멈췄습니다 (${code}). 로그를 확인하세요.`);
     });
 
     try {
       await ready;
     } catch (err) {
+      // 켜지는 동안 끄라고 했으면 실패가 아니다 — 끝나는 것은 위의 exit 와 stop 이 본다.
+      if (this.state !== 'starting') return this.status();
       if (this.child === child) this.child = null;
       child.kill();
-      this.setState('error', err instanceof Error ? err.message : String(err));
-      return this.status();
+      return failed(err);
     }
+    if (this.state !== 'starting') return this.status();
+    // 준비됐다고 하자마자 죽었다.
+    if (this.child !== child) return failed(new Error('서버가 켜지자마자 멈췄습니다. 로그를 확인하세요.'));
     this.setState('running');
     void this.tunnel.open(settings.tunnel, settings.port);
     return this.status();
@@ -307,6 +368,7 @@ export class Host extends EventEmitter {
       this.log('백업이 끝나면 서버를 끕니다.\n');
       await this.backupDone();
     }
+    this.cancelRestart();
     const child = this.child;
     if (!child) {
       if (this.state === 'error') this.setState('stopped');

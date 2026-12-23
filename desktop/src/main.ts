@@ -156,7 +156,7 @@ function createWindow(initialUrl: string | null): BrowserWindow {
   });
 
   window.on('close', (event) => {
-    if (quitting || !host.running) return;
+    if (quitting || !host.keepsRunning) return;
     // 서버가 돌고 있으면 창만 숨긴다 — 들어와 있는 사람들이 끊기지 않게.
     event.preventDefault();
     window.hide();
@@ -228,7 +228,7 @@ async function installUpdate(): Promise<void> {
     quitting = false;
     return;
   }
-  if (host.running) rememberSettings({ resumeServerAfterUpdate: true });
+  if (host.keepsRunning) rememberSettings({ resumeServerAfterUpdate: true });
   await host.stop({ force: choice === 'now' });
   if (!updater.install()) {
     // 설치를 시작하지 못했다 — 앱은 그대로 둔다.
@@ -251,7 +251,7 @@ function trayMenu(status: HostStatus, update: DesktopUpdateState = updater.getSt
     { label: label[status.state], enabled: false },
     status.state === 'running' || status.state === 'starting'
       ? { label: '서버 끄기', click: () => void host.stop() }
-      : { label: '서버 켜기', click: () => void host.start(), enabled: status.state !== 'stopping' },
+      : { label: '서버 켜기', click: () => void host.start().catch(() => {}), enabled: status.state !== 'stopping' },
     { type: 'separator' },
     ...(update.status === 'ready'
       ? [{ label: `다시 시작해 v${update.version} 설치`, click: () => void installUpdate() }, { type: 'separator' as const }]
@@ -341,7 +341,7 @@ app.on('second-instance', (_event, argv) => showWindow(appUrlFromDeepLink(argv))
 
 app.on('window-all-closed', () => {
   // 서버가 돌고 있으면 트레이에 남는다.
-  if (!host.running) void quit();
+  if (!host.keepsRunning) void quit();
 });
 
 app.on('before-quit', (event) => {
@@ -361,6 +361,7 @@ void app.whenReady().then(() => {
     tray?.setContextMenu(trayMenu(status));
     for (const window of BrowserWindow.getAllWindows()) window.webContents.send(IPC.hostChanged, status);
   });
+  host.on('notice', ({ title, body }: { title: string; body: string }) => notify(title, body));
   let notifiedVersion: string | null = null;
   updater.onChange((state) => {
     tray?.setContextMenu(trayMenu(host.status(), state));
@@ -393,7 +394,12 @@ void app.whenReady().then(() => {
   // 업데이트를 설치하느라 껐다 켜졌으면(resumeServerAfterUpdate) 그때 켜져 있던 서버를 다시 켠다 — 한 번만.
   const plan = startupPlan({ hidden, settings, problem });
   if (settings?.resumeServerAfterUpdate) rememberSettings({ resumeServerAfterUpdate: false });
-  if (plan.start) void host.start();
+  if (plan.start) {
+    void host.start().then((status) => {
+      // 창 없이 켜졌으면 실패가 어디에도 보이지 않는다.
+      if (hidden && status.state === 'error') notify('ListUp 서버를 켜지 못했습니다', status.error ?? '');
+    });
+  }
   // 창이 있으면 이 PC 서버 화면의 안내(settingsNotice)로 보인다.
   else if (plan.blocked && hidden) notify('ListUp 서버를 켜지 않았습니다', plan.blocked);
   if (!hidden) showWindow(appUrlFromDeepLink(process.argv));

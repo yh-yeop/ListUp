@@ -18,3 +18,17 @@ export function startupPlan({ hidden, settings, problem }: StartupInput): { star
   if (problem !== null || settings === null) return { start: false, blocked: wanted ? problem : null };
   return { start: wanted, blocked: null };
 }
+
+/** 이 시간 안에 이만큼 다시 켜 봤으면 그만둔다 — 켜지자마자 죽는 서버를 끝없이 되살리지 않게. */
+export const RESTART_WINDOW_MS = 10 * 60 * 1000;
+const RESTART_DELAYS_MS = [2_000, 10_000, 30_000];
+
+/**
+ * 서버가 예기치 않게 멈췄을 때 다시 켤지. `restarts` 는 지금까지 다시 켠 때(ms)들.
+ * 몇 ms 뒤에 켤지와 다음에 넘길 목록을 준다. 그만둘 때면 delayMs 가 null.
+ */
+export function nextRestart(restarts: number[], now: number): { delayMs: number | null; restarts: number[] } {
+  const recent = restarts.filter((at) => now - at < RESTART_WINDOW_MS);
+  if (recent.length >= RESTART_DELAYS_MS.length) return { delayMs: null, restarts: recent };
+  return { delayMs: RESTART_DELAYS_MS[recent.length], restarts: [...recent, now] };
+}
