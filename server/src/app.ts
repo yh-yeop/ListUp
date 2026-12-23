@@ -8,7 +8,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import { API_LEVEL, API_VERSION, type ApiErrorBody, type HealthResponse } from '@listup/shared';
 import type { AppContext } from './context.ts';
 import { registerCompression } from './lib/compress.ts';
-import { ApiError } from './lib/errors.ts';
+import { ApiError, diskFull, isDiskFull } from './lib/errors.ts';
 import { tokenHash, verifyToken } from './lib/auth.ts';
 import type { AuthUser } from './lib/request.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -157,7 +157,12 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
   // ---------------------------------------------------------------------
   // 에러 응답 통일
   // ---------------------------------------------------------------------
-  app.setErrorHandler((error: Error & { code?: string; statusCode?: number }, req, reply) => {
+  app.setErrorHandler((err: Error & { code?: string; statusCode?: number }, req, reply) => {
+    let error = err;
+    if (isDiskFull(err)) {
+      req.log.error({ err }, 'disk full');
+      error = diskFull();
+    }
     if (error instanceof ApiError) {
       const payload: ApiErrorBody = {
         error: { code: error.code, message: error.message, details: error.details },

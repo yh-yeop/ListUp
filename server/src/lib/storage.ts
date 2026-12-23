@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
-import { badRequest, conflict, tooLarge } from './errors.ts';
+import { badRequest, conflict, diskFull, tooLarge } from './errors.ts';
 
 export interface StoredBlob {
   hash: string;
@@ -67,6 +67,11 @@ export class BlobStore {
   /** 받는 중에 이만큼 한 바이트도 안 오면 그 요청을 끊는다(ms). 시험에서 줄인다. */
   receiveIdleMs = 30_000;
 
+  /**
+   * 올리기를 받은 뒤에도 남겨 둘 디스크 여유(바이트). 끝까지 채우면 SQLite 가 못 써 로그인·지우기까지 멈춘다. 시험에서 바꾼다.
+   */
+  freeSpaceReserve = 200 * 1024 * 1024;
+
   /** 방금 `place` 가 임시 파일을 옮겨 놓은 것 — 트랜잭션이 커밋에 실패하면 `unplace` 가 되돌린다. */
   private readonly moved = new WeakSet<StagedBlob>();
 
@@ -87,6 +92,20 @@ export class BlobStore {
     } catch {
       return false;
     }
+  }
+
+  /** `size` 바이트를 받고도 디스크 여유가 남는지 — 안 남으면 받기 전에 413. 여유를 알 수 없으면(statfs 실패) 넘어간다. */
+  async assertRoom(size: number): Promise<void> {
+    let free: number;
+    try {
+      // 첫 업로드 전에는 폴더가 아직 없다.
+      await fsp.mkdir(this.tmpDir, { recursive: true });
+      const stat = await fsp.statfs(this.root);
+      free = stat.bavail * stat.bsize;
+    } catch {
+      return;
+    }
+    if (free - size < this.freeSpaceReserve) throw diskFull();
   }
 
   /** 스트림을 임시 파일에 받아 해시를 구한다. 자리에 놓는 것은 `place` — DB 행과 한 트랜잭션에서. */

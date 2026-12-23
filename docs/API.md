@@ -26,7 +26,7 @@ Authorization: Bearer <token>
 | `forbidden` | 403 | 멤버지만 권한이 모자람 |
 | `not_found` | 404 | 없거나, **멤버가 아니라 숨긴 경우** |
 | `conflict` | 409 | 병합 충돌, 초대 소진, 중복 가입, 파일/폴더 이름 충돌, 나눠 올리기 위치 어긋남 등 |
-| `payload_too_large` | 413 | 파일 하나 크기·저장소 총량·하루 업로드 한도 초과, JSON 본문 1MB(`files/commit` 은 약 9MB)·조각 16MB 초과 |
+| `payload_too_large` | 413 | 파일 하나 크기·저장소 총량·하루 업로드 한도 초과, 서버 디스크가 참(받고도 200MB 가 안 남으면 받기 전에), JSON 본문 1MB(`files/commit` 은 약 9MB)·조각 16MB 초과 |
 | `too_many_requests` | 429 | 로그인·재설정 코드·기기 연결 코드·초대 코드 실패가 잦음. `details.retryAfterSeconds` 뒤에 다시 |
 | `internal` | 500 | 서버 오류. `requestId`(무작위 10자 16진수, 서버 로그의 `reqId`)가 `error` 와 나란히(본문 맨 바깥에) 오므로 로그와 대조할 수 있습니다. 요청 헤더로 보낸 id 는 쓰지 않습니다 |
 

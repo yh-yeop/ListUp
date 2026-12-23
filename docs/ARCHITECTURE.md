@@ -206,7 +206,7 @@ UPDATE invites SET use_count = use_count + 1
 | 저장소 존재 여부 노출 | 비멤버에게 404 |
 | 파일명에 개행/따옴표 | `Content-Disposition` 에 ASCII 대체명 + RFC 5987 `filename*` 동시 사용 |
 | 대용량 업로드 | 스트리밍 중 바이트를 세다 한도를 넘으면 즉시 끊고 임시 파일 삭제. multipart 가 조용히 잘라낸 스트림(`truncated`)도 413 |
-| 디스크 고갈 | 저장소 총량(`LISTUP_MAX_REPO_MB`)과 사용자별 하루 제안용 업로드(`LISTUP_MAX_STAGING_MB_PER_DAY`) 한도 |
+| 디스크 고갈 | 저장소 총량(`LISTUP_MAX_REPO_MB`)과 사용자별 하루 제안용 업로드(`LISTUP_MAX_STAGING_MB_PER_DAY`) 한도 · 받고도 200MB 가 안 남으면 올리기를 거절(`BlobStore.assertRoom`) — 끝까지 채우면 DB 도 못 써 지우기까지 멈춘다 |
 | 남의 저장소 blob 참조 | 제안에는 그 저장소에 올렸거나 이력에 있는 blob 만 (`repo_blobs`) |
 | 추방된 사람의 초대 | 발급자가 editor 이상 멤버가 아니면 초대 무효, 추방·강등 시 회수 |
 | 다운로드 링크 유출 | 사용자·저장소·경로 하나에 묶인 HMAC 서명(`dl:` 접두사로 로그인 토큰과 섞이지 않음), 10분 만료, 받을 때 멤버십·토큰 세대를 다시 확인. 요청 로그에서는 `?t=` 를 가린다(`start.ts` `maskUrl`, 초대 코드도) |

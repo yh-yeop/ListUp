@@ -100,6 +100,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     const { repoId } = req.params as { repoId: string };
     requireAccess(db, repoId, user.id, 'editor');
 
+    await blobs.assertRoom(Number(req.headers['content-length']) || 0);
     const part = await req.file();
     if (!part) throw badRequest('업로드할 파일이 없습니다.');
 
@@ -432,6 +433,7 @@ export async function registerFileRoutes(app: FastifyInstance, ctx: AppContext):
     // viewer 도 제안을 올릴 수 있어야 하므로 열람 권한이면 충분하다.
     requireAccess(db, repoId, user.id, 'viewer');
 
+    await blobs.assertRoom(Number(req.headers['content-length']) || 0);
     const part = await req.file();
     if (!part) throw badRequest('업로드할 파일이 없습니다.');
 

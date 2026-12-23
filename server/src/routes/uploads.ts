@@ -123,6 +123,8 @@ export async function registerUploadRoutes(app: FastifyInstance, ctx: AppContext
     if (size > config.maxUploadBytes) {
       throw tooLarge(`파일이 너무 큽니다. 최대 ${Math.floor(config.maxUploadBytes / 1024 / 1024)}MB.`);
     }
+    await blobs.assertRoom(size);
+
     const now = Date.now();
     if (!hasRole(role, 'editor') && stagedBytes(db, user.id, now) + size > config.maxStagingBytesPerDay) {
       throw stagingQuotaError(config);
