@@ -219,6 +219,7 @@ npm run server        # http://localhost:4000
 | `LISTUP_DB_PATH` | `<DATA_DIR>/listup.db` | SQLite 파일 위치 (따로 둘 때만) |
 | `LISTUP_BLOB_DIR` | `<DATA_DIR>/blobs` | 업로드된 파일 위치 (따로 둘 때만) |
 | `LISTUP_SERVER_NAME` | (없음) | 서버 이름. 초대받은 사람이 서버를 더할 때 목록에 이 이름으로 들어갑니다 (60자까지) |
+| `LISTUP_SIGNUP` | `open` | 새 계정을 만들 수 있는 사람. `open` 누구나, `invite` 쓸 수 있는 초대 코드를 가진 사람만 — 서버의 첫 계정(주인)은 코드 없이 됩니다. 이미 있는 계정은 그대로입니다 |
 | `LISTUP_AUTH_SECRET` | (개발 시 자동 생성) | 토큰 서명 키. **32자 이상이어야 서버가 켜집니다**(빈 값은 개발 모드에서도 거부). **운영에서는 반드시 지정** — `npm run serve`·PC 앱은 데이터 폴더의 `auth-secret.txt`(64자 16진수)를 만들어 쓴다 |
 | `LISTUP_TOKEN_TTL_DAYS` | `30` | 로그인 유지 기간 |
 | `LISTUP_MAX_UPLOAD_MB` | `2048` | 파일 하나의 최대 크기 (앱은 조각으로 나눠 올리므로 터널의 100MB 요청 한도에 걸리지 않음) |

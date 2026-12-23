@@ -19,6 +19,7 @@ import { registerProposalRoutes } from './routes/proposals.ts';
 import { registerUploadRoutes } from './routes/uploads.ts';
 import { registerDownloadRoutes } from './routes/downloads.ts';
 import { registerInboxRoutes } from './routes/inbox.ts';
+import { InviteCodes } from './services/invites.ts';
 import serverPackage from '../package.json' with { type: 'json' };
 
 /**
@@ -237,13 +238,16 @@ export async function buildApp(ctx: AppContext, options: BuildOptions = {}): Pro
     // 앱이 서버를 더할 때 이름 칸에 미리 넣는다. 주인이 정하지 않았으면 null.
     serverName: ctx.config.serverName,
     instanceId,
+    // 가입 화면이 초대 코드 칸을 미리 보여 주게(LISTUP_SIGNUP).
+    signup: ctx.config.signup,
   }));
 
   await app.register(async (api) => {
-    await registerAuthRoutes(api, ctx);
+    const inviteCodes = new InviteCodes(ctx.db, ctx.config);
+    await registerAuthRoutes(api, ctx, inviteCodes);
     await registerRepoRoutes(api, ctx);
     await registerFileRoutes(api, ctx);
-    await registerInviteRoutes(api, ctx);
+    await registerInviteRoutes(api, ctx, inviteCodes);
     await registerProposalRoutes(api, ctx);
     await registerUploadRoutes(api, ctx);
     await registerDownloadRoutes(api, ctx);

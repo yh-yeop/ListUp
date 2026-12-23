@@ -1,39 +1,20 @@
 import type { FastifyInstance } from 'fastify';
-import type { Invite, InvitePreview, Role } from '@listup/shared';
-import { hasRole, parseInviteCode } from '@listup/shared';
+import type { Invite, InvitePreview } from '@listup/shared';
 import type { AppContext } from '../context.ts';
-import { ApiError, badRequest, conflict, forbidden, notFound, tooManyRequests } from '../lib/errors.ts';
-import { RateLimiter } from '../lib/rate-limit.ts';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors.ts';
 import { newId, newInviteCode } from '../lib/ids.ts';
 import { body, requireUser } from '../lib/request.ts';
 import { recordEvent } from '../services/events.ts';
+import {
+  INVITE_VIEW_SELECT,
+  assertUsable,
+  creatorCanInvite,
+  type InviteCodes,
+  type InviteRow,
+  type InviteView,
+} from '../services/invites.ts';
 import { getRepoRow, getRole, requireAccess, toRepoSummary } from '../services/repos.ts';
 import { snapshotStats } from '../services/snapshots.ts';
-
-interface InviteRow {
-  id: string;
-  repo_id: string;
-  code: string;
-  role: Exclude<Role, 'owner'>;
-  created_by: string;
-  created_at: number;
-  expires_at: number | null;
-  max_uses: number | null;
-  use_count: number;
-  revoked_at: number | null;
-}
-
-/** 초대 행 + 발급자의 현재 역할. 발급자가 추방·강등됐으면 초대는 더 이상 쓸 수 없다. */
-type InviteView = InviteRow & { creator_role: Role | null };
-
-const INVITE_VIEW_SELECT = `
-  SELECT i.*, m.role AS creator_role
-    FROM invites i
-    LEFT JOIN repo_members m ON m.repo_id = i.repo_id AND m.user_id = i.created_by`;
-
-function creatorCanInvite(row: InviteView): boolean {
-  return hasRole(row.creator_role, 'editor');
-}
 
 function isActive(row: InviteView, now: number): boolean {
   if (row.revoked_at !== null) return false;
@@ -62,31 +43,8 @@ function toInvite(row: InviteView, now: number): Invite {
 const MAX_EXPIRY_DAYS = 365;
 const MAX_USES = 10_000;
 
-export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
-  const { db, config } = ctx;
-
-  // 코드 대입 제한. 미리보기는 로그인 없이도 열리므로, 없는 코드를 여러 번 넣는 IP 는 로그인 제한과 같은 한도로 막는다.
-  // (10자·31글자라 무작위로 맞힐 수는 없지만, 코드로 열리는 문을 아무 제한 없이 두지 않는다)
-  const codeLimiter = new RateLimiter({
-    limit: config.loginFailureLimit,
-    windowMs: config.loginFailureWindowMs,
-    blockMs: config.loginBlockMs,
-  });
-  function lookupLimited(req: { ip: string }, rawCode: string): InviteView {
-    const key = `ip:${req.ip || 'unknown'}`;
-    const verdict = codeLimiter.check(key);
-    if (!verdict.allowed) {
-      throw tooManyRequests(`초대 코드를 너무 많이 틀렸습니다. ${verdict.retryAfterSeconds}초 뒤에 다시 시도해 주세요.`, {
-        retryAfterSeconds: verdict.retryAfterSeconds,
-      });
-    }
-    try {
-      return lookupInvite(db, rawCode);
-    } catch (err) {
-      if (err instanceof ApiError && err.statusCode === 404) codeLimiter.fail(key);
-      throw err;
-    }
-  }
+export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext, codes: InviteCodes): Promise<void> {
+  const { db } = ctx;
 
   /** 초대 코드 발급. 편집자 이상이면 발급할 수 있다. */
   app.post('/repos/:repoId/invites', async (req, reply) => {
@@ -198,7 +156,7 @@ export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext
   app.get('/invites/:code', async (req) => {
     const user = req.user;
     const { code: rawCode } = req.params as { code: string };
-    const row = lookupLimited(req, rawCode);
+    const row = codes.lookup(req, rawCode);
     const repoId = row.repo_id;
 
     const repo = getRepoRow(db, repoId);
@@ -231,7 +189,7 @@ export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext
   app.post('/invites/:code/join', async (req) => {
     const user = requireUser(req);
     const { code: rawCode } = req.params as { code: string };
-    const row = lookupLimited(req, rawCode);
+    const row = codes.lookup(req, rawCode);
     const repoId = row.repo_id;
 
     const repo = getRepoRow(db, repoId);
@@ -268,26 +226,4 @@ export async function registerInviteRoutes(app: FastifyInstance, ctx: AppContext
 
     return { repo: toRepoSummary(db, getRepoRow(db, repoId)!, row.role), alreadyMember: false };
   });
-}
-
-/** 코드 문자열을 검증하고 초대를 찾는다. 사용 가능 여부는 보지 않는다. */
-function lookupInvite(db: AppContext['db'], rawCode: string): InviteView {
-  const code = parseInviteCode(rawCode);
-  if (!code) throw badRequest('초대 코드 형식이 올바르지 않습니다.');
-
-  const row = db.prepare<[string], InviteView>(`${INVITE_VIEW_SELECT} WHERE i.code = ?`).get(code);
-  if (!row) throw notFound('초대 코드를 찾을 수 없습니다.');
-  return row;
-}
-
-/** 지금 이 코드로 새로 참여할 수 있는지. 이미 멤버인 경우에는 부르지 않는다. */
-function assertUsable(row: InviteView): void {
-  const now = Date.now();
-  if (row.revoked_at !== null) throw conflict('회수된 초대 코드입니다.');
-  // 추방·강등 시 초대를 회수하지만, 그 전에 만들어진 데이터나 다른 경로를 대비해 사용 시점에도 확인한다.
-  if (!creatorCanInvite(row)) throw conflict('초대를 만든 사람이 더 이상 초대 권한이 없습니다.');
-  if (row.expires_at !== null && row.expires_at <= now) throw conflict('만료된 초대 코드입니다.');
-  if (row.max_uses !== null && row.use_count >= row.max_uses) {
-    throw conflict('사용 횟수를 모두 쓴 초대 코드입니다.');
-  }
 }

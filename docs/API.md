@@ -23,7 +23,7 @@ Authorization: Bearer <token>
 | --- | --- | --- |
 | `bad_request` | 400 | 입력이 잘못됨. 본문 형식이 맞지 않으면 code 는 같고 HTTP 만 다릅니다 — multipart 자리에 다른 형식이면 `406`, 받지 않는 `Content-Type` 이면 `415` |
 | `unauthorized` | 401 | 토큰 없음/만료, `/auth/login` 의 아이디·비밀번호 틀림 |
-| `forbidden` | 403 | 멤버지만 권한이 모자람 |
+| `forbidden` | 403 | 멤버지만 권한이 모자람, 초대받은 사람만 가입하는 서버에 초대 코드 없이 가입 |
 | `not_found` | 404 | 없거나, **멤버가 아니라 숨긴 경우** |
 | `conflict` | 409 | 병합 충돌, 초대 소진, 중복 가입, 파일/폴더 이름 충돌, 나눠 올리기 위치 어긋남 등 |
 | `payload_too_large` | 413 | 파일 하나 크기·저장소 총량·하루 업로드 한도 초과, 서버 디스크가 참(받고도 200MB 가 안 남으면 받기 전에), JSON 본문 1MB(`files/commit` 은 약 9MB)·조각 16MB 초과 |
@@ -44,10 +44,10 @@ Authorization: Bearer <token>
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| GET | `/health` | 로그인 없이. `{ok, time, maxUploadBytes, maxRepoBytes, apiVersion, apiLevel, version, serverName, instanceId}` |
+| GET | `/health` | 로그인 없이. `{ok, time, maxUploadBytes, maxRepoBytes, apiVersion, apiLevel, version, serverName, instanceId, signup}` |
 
 ```json
-{ "ok": true, "time": 1789355589634, "maxUploadBytes": 2147483648, "maxRepoBytes": 10737418240, "apiVersion": 1, "apiLevel": 8, "version": "1.12.0", "serverName": "우리집 음악서버", "instanceId": "3f9c1a7b2e4d5f60" }
+{ "ok": true, "time": 1789355589634, "maxUploadBytes": 2147483648, "maxRepoBytes": 10737418240, "apiVersion": 1, "apiLevel": 9, "version": "1.12.0", "serverName": "우리집 음악서버", "instanceId": "3f9c1a7b2e4d5f60", "signup": "open" }
 ```
 
 - **`apiVersion`** — API 호환 버전(`shared` 의 `API_VERSION`). 서버와 앱이 서로 알아듣지 못하게
@@ -66,7 +66,8 @@ Authorization: Bearer <token>
   7 = 1.11.0 (복구 코드 `/auth/recovery-codes`·코드만으로 `/auth/reset`, 여러 파일 커밋의 `expect` — 수준 6 이하
   서버에서는 앱이 복구 코드 카드에 "서버 업데이트 필요"를 보이고, `expect` 는 무시된다),
   8 = 1.12.0 (기기 연결 `/auth/device-links`, 내 파일함 `POST /inbox`·저장소의 `personal`·메모 `/inbox/notes`,
-  health 의 `instanceId` — 수준 7 이하 서버에서는 앱이 기기 연결·내 파일함·메모를 숨기고 주소 자동 전환을 하지 않는다).
+  health 의 `instanceId` — 수준 7 이하 서버에서는 앱이 기기 연결·내 파일함·메모를 숨기고 주소 자동 전환을 하지 않는다),
+  9 (health 의 `signup` 과 가입의 `inviteCode`, 이어 붙인 이모지가 든 파일 이름 — 수준 8 이하 서버는 누구나 가입을 받는다).
   **필드가 없는 서버(1.1.0 까지)는 `1`** 입니다.
 - `version` — 서버 버전(`server/package.json`). 사람에게 보여주는 용도이고 호환 판단에는 쓰지 않습니다.
 - `maxUploadBytes` — 파일 하나의 업로드 한도. 앱이 올리기 전에 검사합니다.
@@ -79,6 +80,8 @@ Authorization: Bearer <token>
   재시작·업데이트에도 그대로입니다. 인증 비밀(`LISTUP_AUTH_SECRET`)에서 한 방향(HMAC-SHA-256)으로 만들어 비밀이
   아니며, 인증 비밀을 바꾸면 함께 바뀝니다. 앱은 한 서버의 주소를 여럿 기억했다가 바꿔 붙기 전에 이 값을 견줍니다 —
   같은 주소에 다른 서버가 있을 때 토큰을 보내지 않게. `apiLevel` 8 미만 서버에는 없고, 그때 앱은 주소를 바꿔 붙지 않습니다.
+- `signup` — 새 계정을 만들 수 있는 사람(`LISTUP_SIGNUP`). `open` 은 누구나, `invite` 는 쓸 수 있는 초대 코드를 가진
+  사람만([가입](#인증)). `apiLevel` 9 미만 서버에는 없고 누구나입니다.
 
 ---
 
@@ -86,7 +89,7 @@ Authorization: Bearer <token>
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| POST | `/auth/signup` | `{email, password, displayName}` → `{token, user}` (201). `email` 은 **로그인 아이디**(아래) |
+| POST | `/auth/signup` | `{email, password, displayName, inviteCode?}` → `{token, user}` (201). `email` 은 **로그인 아이디**, `inviteCode` 는 초대받은 사람만 받는 서버에서(아래) |
 | POST | `/auth/login` | `{email, password}` → `{token, user}` |
 | GET | `/auth/me` | 현재 사용자 → `{user}` |
 | PATCH | `/auth/me` | `{displayName}` (80자까지) → `{user}` |
@@ -110,6 +113,15 @@ Authorization: Bearer <token>
 - `/auth/logout-others` 는 비밀번호 변경과 같이 **토큰 세대**를 올립니다. 이 사용자의 다른 토큰과 다운로드 링크가
   모두 끊기고, 응답의 새 토큰으로 이 기기만 이어 갑니다. 비밀번호를 저장해 둔 기기는 그 비밀번호로 다시
   로그인하므로, 기기를 잃어버렸다면 비밀번호를 바꿔야 합니다.
+
+### 초대받은 사람만 가입 (`LISTUP_SIGNUP=invite`, **수준 9**)
+
+`/health` 의 `signup` 이 `invite` 면 가입에 지금 쓸 수 있는 초대 코드(`inviteCode`)가 필요합니다. `open` 이면 이 필드는 무시됩니다.
+
+- 없으면 `403`, 없는 코드 `404`, 회수·만료·소진된 코드 `409` — 문구는 초대 미리보기와 같습니다. 틀린 코드도
+  미리보기·참여와 **같은 제한**으로 셉니다(`429`).
+- 코드는 **확인만** 하고 쓰지 않습니다. 가입한 뒤 `/invites/:code/join` 으로 참여할 때 한 번 쓰입니다.
+- 서버에 계정이 하나도 없으면 코드 없이 됩니다(서버 주인의 첫 계정).
 
 ### 로그인 아이디 (필드 이름은 `email`)
 

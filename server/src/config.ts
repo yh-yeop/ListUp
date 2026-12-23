@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import type { SignupPolicy } from '@listup/shared';
 
 export interface Config {
   host: string;
@@ -45,6 +46,8 @@ export interface Config {
   gcIntervalMs: number;
   /** 서버 주인이 붙인 이름. health 로 알려 앱이 서버를 더할 때 이름 기본값으로 쓴다. 없으면 null. */
   serverName: string | null;
+  /** 새 계정을 만들 수 있는 사람 — `open` 누구나, `invite` 쓸 수 있는 초대 코드를 가진 사람만(서버의 첫 계정은 예외). */
+  signup: SignupPolicy;
 }
 
 const MINUTE = 60 * 1000;
@@ -73,6 +76,7 @@ const KNOWN_ENV = new Set([
   'LISTUP_GC_MIN_AGE_HOURS',
   'LISTUP_GC_INTERVAL_HOURS',
   'LISTUP_SERVER_NAME',
+  'LISTUP_SIGNUP',
 ]);
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'];
@@ -136,6 +140,17 @@ function envServerName(): string | null {
   return clean ? [...clean].slice(0, MAX_SERVER_NAME_LENGTH).join('') : null;
 }
 
+/** `LISTUP_SIGNUP` — 없으면 `open`. 오타를 `open` 으로 넘기면 닫은 줄 아는 서버가 열려 있으므로 기동을 막는다. */
+function envSignup(): SignupPolicy {
+  const raw = process.env.LISTUP_SIGNUP;
+  if (!raw) return 'open';
+  const value = raw.trim().toLowerCase();
+  if (value !== 'open' && value !== 'invite') {
+    throw new Error(`LISTUP_SIGNUP 은(는) open 또는 invite 여야 합니다: "${raw}"`);
+  }
+  return value;
+}
+
 /** 서명 키의 최소 길이. 만들어 주는 키(server/src/lib/secret.ts)는 64자 hex 다. */
 export const MIN_AUTH_SECRET_LENGTH = 32;
 
@@ -195,6 +210,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     gcMinAgeMs: envInt('LISTUP_GC_MIN_AGE_HOURS', 24, { min: 0 }) * HOUR,
     gcIntervalMs: envInt('LISTUP_GC_INTERVAL_HOURS', 6, { min: 0 }) * HOUR,
     serverName: envServerName(),
+    signup: envSignup(),
     ...overrides,
   };
 }

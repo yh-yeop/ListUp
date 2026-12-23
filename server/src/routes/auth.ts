@@ -12,10 +12,11 @@ import {
   validatePassword,
   verifyPassword,
 } from '../lib/auth.ts';
-import { badRequest, conflict, notFound, tooManyRequests, unauthorized } from '../lib/errors.ts';
+import { badRequest, conflict, forbidden, notFound, tooManyRequests, unauthorized } from '../lib/errors.ts';
 import { RateLimiter } from '../lib/rate-limit.ts';
 import { newId } from '../lib/ids.ts';
 import { body, requireUser, requiredString } from '../lib/request.ts';
+import { assertUsable, lookupInvite, type InviteCodes } from '../services/invites.ts';
 import { consumeResetCode } from '../services/password-reset.ts';
 import {
   consumeRecoveryCode,
@@ -43,7 +44,7 @@ function toUser(row: UserRow): User {
   };
 }
 
-export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
+export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, inviteCodes: InviteCodes): Promise<void> {
   const { db, config } = ctx;
   // 없는 이메일로 로그인할 때도 이 해시를 검증해, 응답 시간으로 가입 여부를 알 수 없게 한다.
   const dummyHash = await hashPassword(randomBytes(16).toString('hex'));
@@ -83,6 +84,14 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
     for (const key of keys) loginLimiter.succeed(key);
   }
 
+  /**
+   * 초대받은 사람만 가입하는 서버(LISTUP_SIGNUP=invite)인지. 아직 아무도 없으면 초대를 만들 사람도 없으므로 첫 계정은
+   * 받는다(서버 주인). 코드는 **확인만** 하고 쓰지 않는다 — 가입한 뒤 그 코드로 참여할 때 한 번 쓰인다.
+   */
+  const signupNeedsInvite = () =>
+    config.signup === 'invite' && db.prepare(`SELECT 1 FROM users LIMIT 1`).get() !== undefined;
+  const inviteRequired = () => forbidden('초대받은 사람만 가입할 수 있는 서버입니다. 받은 초대 코드를 함께 넣어 주세요.');
+
   app.post('/auth/signup', async (req, reply) => {
     const input = body(req);
     // 필드 이름은 호환을 위해 email 이지만 로그인 아이디다(lib/auth.ts). 새 앱은 username 으로도 보낼 수 있다.
@@ -97,6 +106,13 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
       label: '이름',
     });
 
+    // 아이디가 있는지 답하기 전에 본다 — 초대받지 않은 사람에게는 어떤 아이디가 있는지도 알리지 않는다.
+    const inviteCode = typeof input.inviteCode === 'string' ? input.inviteCode.trim() : '';
+    if (signupNeedsInvite()) {
+      if (!inviteCode) throw inviteRequired();
+      assertUsable(inviteCodes.lookup(req, inviteCode));
+    }
+
     const existing = db
       .prepare<[string], { id: string }>(`SELECT id FROM users WHERE email = ?`)
       .get(email);
@@ -110,11 +126,19 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
       created_at: Date.now(),
       token_epoch: 0,
     };
-    try {
+    const insert = db.transaction(() => {
+      // 해시를 기다리는 동안 첫 계정이 생겼거나(첫 가입 둘이 겹침) 초대가 회수됐을 수 있다.
+      if (signupNeedsInvite()) {
+        if (!inviteCode) throw inviteRequired();
+        assertUsable(lookupInvite(db, inviteCode));
+      }
       db.prepare(
         `INSERT INTO users (id, email, password_hash, display_name, created_at)
          VALUES (@id, @email, @password_hash, @display_name, @created_at)`,
       ).run(row);
+    });
+    try {
+      insert.immediate();
     } catch (err) {
       // 위의 확인 뒤 해시를 기다리는 동안 같은 아이디가 먼저 가입했을 수 있다(버튼 두 번 누르기 등) — 500 이 아니라 409.
       if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') throw conflict('이미 쓰고 있는 아이디입니다.');
