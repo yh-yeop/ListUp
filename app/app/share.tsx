@@ -6,7 +6,7 @@ import { Button, Caption, ErrorNotice, Loading, Screen, Subtitle, Title } from '
 import { ApiError, api } from '../src/api/client';
 import { notify, notifyError, notifySuccess } from '../src/lib/dialogs';
 import { readSharedParams } from '../src/lib/pure/share-intent';
-import { copySharedFiles, setPendingShare } from '../src/lib/share-inbox';
+import { addPendingShare, copySharedFiles } from '../src/lib/share-inbox';
 import { useAuth } from '../src/state/auth';
 import { spacing } from '../src/theme';
 
@@ -42,13 +42,14 @@ export default function ShareScreen() {
           if (payload.text.length > MAX_NOTE_LENGTH) notify('글이 길어 앞부분만 보냈습니다.');
         } else {
           const { sources, failed } = await copySharedFiles(payload.files);
+          // 복사하는 사이 또 공유하면 이 효과는 끝난 것으로 치지만, 앞의 파일도 올려야 한다 — 먼저 맡긴다.
+          if (sources.length > 0) addPendingShare(sources);
           if (cancelled) return;
           if (failed.length > 0) notifyError(`${failed.length}개는 읽지 못했습니다.`, failed.join(', '));
           if (sources.length === 0) {
             setError('공유한 파일을 읽지 못했습니다. 보낸 앱에서 다시 공유해 주세요.');
             return;
           }
-          setPendingShare(sources);
         }
         router.replace('/inbox');
       } catch (err) {

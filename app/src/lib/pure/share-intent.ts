@@ -78,3 +78,24 @@ export function readSharedParams(params: { items?: string | string[]; text?: str
   const text = first(params.text)?.trim();
   return { files, text: files.length === 0 && text ? text : null };
 }
+
+/**
+ * 아직 올리지 않은 공유에 새 공유를 잇는다 — 두 번 잇따라 공유하면 앞의 것이 사라졌다. 이름이 겹치면(폰의 공유는 늘
+ * `image.jpg` 인 앱이 많다) 뒤의 것에 번호를 붙인다. 앞에 있던 것의 이름은 그대로다.
+ */
+export function appendShared<T extends { name: string }>(pending: readonly T[], added: readonly T[]): T[] {
+  const all = [...pending, ...added];
+  const names = uniqueNames(all.map((item) => item.name));
+  return all.map((item, index) => (item.name === names[index] ? item : { ...item, name: names[index] }));
+}
+
+/** 공유받은 사본을 두는 시간 — 올리기(끊기면 다시 시도하는 시간까지)가 넉넉히 끝난 뒤다. */
+export const SHARE_COPY_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 지워도 되는 사본 폴더. 폴더 이름은 공유받은 때(ms)다 — 하루가 지난 것만. 최근 것은 아직 올리는 중일 수 있다.
+ * 이름이 시각이 아닌 것은 우리가 만든 것이 아니라 건드리지 않는다.
+ */
+export function staleShareFolders(names: readonly string[], now: number): string[] {
+  return names.filter((name) => /^\d+$/.test(name) && Number(name) < now - SHARE_COPY_TTL_MS);
+}

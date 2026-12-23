@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_SHARED_FILES, readSharedParams, sharedFileName, uniqueNames } from '../src/lib/pure/share-intent';
+import {
+  MAX_SHARED_FILES,
+  SHARE_COPY_TTL_MS,
+  appendShared,
+  readSharedParams,
+  sharedFileName,
+  staleShareFolders,
+  uniqueNames,
+} from '../src/lib/pure/share-intent';
 
 const item = (name: string, extra: Record<string, unknown> = {}) => ({
   uri: `content://media/external/images/${encodeURIComponent(name)}`,
@@ -76,5 +84,26 @@ describe('이름 정리', () => {
     assert.equal(sharedFileName('a\u0000b.txt'), 'ab.txt');
     assert.equal(sharedFileName('..'), '');
     assert.equal(sharedFileName(3), '');
+  });
+});
+
+describe('appendShared — 잇따라 공유하기', () => {
+  it('앞의 공유를 지우지 않고 잇는다', () => {
+    const first = [{ name: 'a.jpg', uri: '1' }];
+    assert.deepEqual(appendShared(first, [{ name: 'b.jpg', uri: '2' }]), [...first, { name: 'b.jpg', uri: '2' }]);
+    assert.deepEqual(appendShared([], first), first);
+  });
+
+  it('이름이 같으면 뒤의 것에 번호 — 하나가 겹친 이름으로 빠지지 않게', () => {
+    const joined = appendShared([{ name: 'image.jpg', uri: '1' }], [{ name: 'image.jpg', uri: '2' }]);
+    assert.deepEqual(joined, [{ name: 'image.jpg', uri: '1' }, { name: 'image (2).jpg', uri: '2' }]);
+  });
+});
+
+describe('staleShareFolders — 사본 치우기', () => {
+  it('하루가 지난 것만 — 아직 올리는 중일 수 있는 최근 것은 남긴다', () => {
+    const now = 1_800_000_000_000;
+    const old = String(now - SHARE_COPY_TTL_MS - 1);
+    assert.deepEqual(staleShareFolders([old, String(now - 60_000), String(now), '메모', '.nomedia'], now), [old]);
   });
 });

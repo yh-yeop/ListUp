@@ -1,7 +1,7 @@
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import type { UploadSource } from '../api/client';
 import { measureFile } from './files';
-import type { SharedFile } from './pure/share-intent';
+import { appendShared, staleShareFolders, type SharedFile } from './pure/share-intent';
 
 /**
  * 「공유」로 받은 파일을 내 파일함 화면에 넘긴다.
@@ -13,8 +13,9 @@ import type { SharedFile } from './pure/share-intent';
 
 let pending: UploadSource[] = [];
 
-export function setPendingShare(sources: UploadSource[]): void {
-  pending = sources;
+/** 올릴 것을 더한다 — 앞서 공유한 것이 아직 남아 있으면 그 뒤에 잇는다. */
+export function addPendingShare(sources: UploadSource[]): void {
+  pending = appendShared(pending, sources);
 }
 
 /** 들고 있는 파일을 꺼낸다 — 한 번 꺼내면 비운다. */
@@ -33,8 +34,11 @@ export async function copySharedFiles(
   files: readonly SharedFile[],
 ): Promise<{ sources: UploadSource[]; failed: string[] }> {
   const root = `${LegacyFileSystem.cacheDirectory}shared/`;
-  // 지난 공유의 사본을 지운다 — 올리기가 끝났으면 더 쓸 일이 없다(진행 중인 올리기는 나눠 받은 뒤라 영향이 없다).
-  if (!hasPendingShare()) await LegacyFileSystem.deleteAsync(root, { idempotent: true }).catch(() => undefined);
+  // 지난 공유의 사본을 치운다. 올리기는 사본을 조각씩 읽으므로, 최근 것은 아직 올리는 중일 수 있어 남긴다.
+  const old = await LegacyFileSystem.readDirectoryAsync(root).catch((): string[] => []);
+  for (const name of staleShareFolders(old, Date.now())) {
+    await LegacyFileSystem.deleteAsync(`${root}${name}`, { idempotent: true }).catch(() => undefined);
+  }
   const dir = `${root}${Date.now()}/`;
   await LegacyFileSystem.makeDirectoryAsync(dir, { intermediates: true });
 
