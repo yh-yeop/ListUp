@@ -194,4 +194,39 @@ describe('npm run sync', () => {
     assert.match(out, /실패 2개/);
     assert.deepEqual(await remote(), { '그대로.txt': '그대로' });
   });
+
+  test('--dry-run 은 없는 저장소를 만들지 않는다', async () => {
+    write('a.txt', 'a');
+    const name = `아직 없음 ${Math.random()}`;
+    const child = spawn(process.execPath, [SCRIPT, dir, '--server', baseUrl, '--repo-name', name, '--dry-run'], {
+      env: { ...process.env, LISTUP_TOKEN: owner.token },
+    });
+    let out = '';
+    child.stdout.on('data', (chunk) => (out += chunk));
+    const code = await new Promise((resolve) => child.on('exit', resolve));
+    assert.equal(code, 0, out);
+    assert.match(out, /새로 만듭니다/);
+    const { repos } = (await h.app.inject({ url: '/api/repos', headers: auth(owner) })).json();
+    assert.equal(repos.some((repo) => repo.name === name), false);
+  });
+
+  test('서버가 앞 조각을 아직 쥐고 있으면 쉬었다 다시 보낸다', async () => {
+    write('a.txt', 'hello');
+    let puts = 0;
+    intercept = async (req, res) => {
+      if (req.method !== 'PUT') return false;
+      puts += 1;
+      if (puts > 2) return false;
+      req.resume();
+      res.writeHead(409, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'conflict', message: '받는 중', details: { received: 0 } } }));
+      return true;
+    };
+    const started = Date.now();
+    const { code, out } = await sync();
+    assert.equal(code, 0, out);
+    assert.equal(puts, 3);
+    assert.ok(Date.now() - started >= 1900, '바로 다시 보내지 않는다');
+    assert.deepEqual(await remote(), { 'a.txt': 'hello' });
+  });
 });

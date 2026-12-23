@@ -233,6 +233,8 @@ if (!targetRepo) {
   if (found) {
     targetRepo = found.id;
     console.log(`저장소 "${repoName}" 를 찾았습니다 (${targetRepo}).`);
+  } else if (dryRun) {
+    console.log(`저장소 "${repoName}" 가 없습니다. 실제로 돌리면 새로 만듭니다.`);
   } else {
     const created = await api('/api/repos', { method: 'POST', body: { name: repoName } });
     targetRepo = created.repo.id;
@@ -249,7 +251,8 @@ if (skipped.length > 0) {
 }
 
 console.log('서버 목록을 받는 중…');
-const remote = await serverManifest(targetRepo);
+// --dry-run 인데 저장소가 아직 없으면 견줄 것도 없다.
+const remote = targetRepo ? await serverManifest(targetRepo) : new Map();
 console.log(`  서버에 ${remote.size}개`);
 
 console.log('견주는 중… (해시 계산)');
@@ -317,6 +320,7 @@ async function uploadInChunks(file, onSent) {
   try {
     let offset = 0;
     let retries = 0;
+    let busy = 0;
     const buffer = Buffer.alloc(upload.chunkSize);
     while (offset < file.size) {
       const length = Math.min(upload.chunkSize, file.size - offset);
@@ -331,12 +335,19 @@ async function uploadInChunks(file, onSent) {
         });
         const json = await res.json().catch(() => null);
         if (res.status === 409 && typeof json?.error?.details?.received === 'number') {
-          offset = json.error.details.received; // 서버가 받은 위치에서 다시
+          const received = json.error.details.received;
+          if (received === offset) {
+            // 끊긴 앞 요청을 서버가 아직 쥐고 있다(30초까지) — 바로 다시 보내면 같은 조각을 수천 번 보낸다.
+            if ((busy += 1) > 40) throw new Error('서버가 이 파일을 계속 받는 중이라고 합니다. 잠시 뒤 다시 돌려 주세요.');
+            await sleep(1000);
+          }
+          offset = received; // 서버가 받은 위치에서 다시
           continue;
         }
         if (!res.ok) throw new ApiError(json?.error?.message ?? `${res.status}`, res.status, json?.error?.details);
         offset = json.upload.received;
         retries = 0;
+        busy = 0;
         onSent(length);
       } catch (err) {
         if (isDropped(err) && retries < 5) {
