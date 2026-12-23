@@ -698,14 +698,50 @@ export function Notice({
   );
 }
 
-/** 사용법 화면으로 가는 작은 글자 링크 — 처음 보는 낱말(서버·초대 코드…)이 나오는 화면 아래에. */
-export function HelpLink({ label = '처음이세요? ListUp 사용법' }: { label?: string }) {
+/**
+ * 글자만 있는 링크. 누르는 칸은 TOUCH_MIN 이고, 보이는 글자보다 커진 만큼은 위아래 간격에서 도로 뺀다 — 화면은 거의
+ * 그대로인데 폰 브라우저에서도(hitSlop 이 안 먹는다) 손가락으로 누를 수 있다. 위아래 16 간격까지는 이웃 칸과 겹치지 않는다.
+ */
+export function TextLink({
+  label,
+  onPress,
+  muted,
+  small,
+  style,
+}: {
+  label: string;
+  onPress: () => void;
+  /** 곁다리 링크 — 강조색 대신 흐린 글자. */
+  muted?: boolean;
+  small?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useTheme();
   return (
-    <Pressable onPress={() => router.push('/help')} accessibilityRole="link" hitSlop={12} style={{ alignSelf: 'flex-start' }}>
-      <Text style={{ color: colors.accent, fontSize: fontSize.sm, fontWeight: '600' }}>{label}</Text>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="link"
+      style={({ pressed }) => [
+        { minHeight: TOUCH_MIN, justifyContent: 'center', marginVertical: -spacing.sm, opacity: pressed ? 0.6 : 1 },
+        style,
+      ]}
+    >
+      <Text
+        style={{
+          color: muted ? colors.textMuted : colors.accent,
+          fontSize: small ? fontSize.xs : fontSize.sm,
+          fontWeight: muted ? undefined : '600',
+        }}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
+}
+
+/** 사용법 화면으로 가는 작은 글자 링크 — 처음 보는 낱말(서버·초대 코드…)이 나오는 화면 아래에. */
+export function HelpLink({ label = '처음이세요? ListUp 사용법' }: { label?: string }) {
+  return <TextLink label={label} onPress={() => router.push('/help')} style={{ alignSelf: 'flex-start' }} />;
 }
 
 /** 목록 사이 구분선. */

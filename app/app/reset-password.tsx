@@ -1,15 +1,15 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { parseInviteCode, parseRecoveryCode } from '@listup/shared';
-import { Body, Button, Card, ErrorNotice, Field, Input, PasswordInput, Screen, Subtitle, Title } from '../src/components/ui';
+import { Body, Button, Card, ErrorNotice, Field, Input, PasswordInput, Screen, Subtitle, TextLink, Title } from '../src/components/ui';
 import { ApiError } from '../src/api/client';
 import { PendingInviteNote } from '../src/components/InviteSummary';
 import { RememberLogin } from '../src/components/RememberLogin';
 import { credentialsSupported } from '../src/lib/credentials';
 import { useAuth } from '../src/state/auth';
 import { serverTitle } from '../src/state/servers';
-import { fontSize, spacing, useTheme } from '../src/theme';
+import { fontSize, spacing } from '../src/theme';
 
 /**
  * 비밀번호를 잊었을 때 — 두 가지 코드를 받는다(서버가 모양으로 가른다).
@@ -19,7 +19,6 @@ import { fontSize, spacing, useTheme } from '../src/theme';
  */
 export default function ResetPasswordScreen() {
   const { resetPassword, activeServer } = useAuth();
-  const { colors } = useTheme();
   const params = useLocalSearchParams<{ email?: string; find?: string }>();
   /** 아이디 찾기 화면에서 왔다 — 아이디 칸을 비워 두는 것이 기본이라고 알린다. */
   const findingId = params.find === '1';
@@ -118,9 +117,7 @@ export default function ResetPasswordScreen() {
             복구 코드도 없나요? 서버를 돌리는 사람에게 재설정 코드를 부탁하세요 — PC 앱의 「이 PC 에서 서버 열기」나 서버
             폴더의 npm run reset-password -- 아이디 로 발급합니다.
           </Body>
-          <Pressable onPress={() => router.push('/help')} accessibilityRole="link" hitSlop={12}>
-            <Body style={{ color: colors.accent, fontSize: fontSize.xs, fontWeight: '600' }}>도움말 보기</Body>
-          </Pressable>
+          <TextLink label="도움말 보기" small onPress={() => router.push('/help')} style={{ alignSelf: 'flex-start' }} />
         </View>
       </Screen>
     </KeyboardAvoidingView>

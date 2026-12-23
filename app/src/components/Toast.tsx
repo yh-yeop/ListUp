@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { AccessibilityInfo, Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dismissToast, subscribeToasts, type Toast, type ToastTone } from '../lib/toast';
-import { fontSize, radius, spacing, useTheme, type Palette } from '../theme';
+import { TOUCH_MIN, fontSize, radius, spacing, useTheme, type Palette } from '../theme';
 
 const ICON: Record<ToastTone, ComponentProps<typeof Ionicons>['name']> = {
   info: 'information-circle',
@@ -98,9 +98,8 @@ function ToastItem({ toast }: { toast: Toast }) {
             }}
             accessibilityRole="button"
             accessibilityLabel={action.label}
-            hitSlop={8}
             style={({ pressed }) => ({
-              paddingVertical: spacing.xs,
+              ...TOUCH,
               paddingHorizontal: spacing.md,
               borderRadius: radius.sm,
               backgroundColor: pressed ? colors.accentSoft : 'transparent',
@@ -108,7 +107,13 @@ function ToastItem({ toast }: { toast: Toast }) {
           >
             <Text style={{ color: colors.accent, fontSize: fontSize.md, fontWeight: '700' }}>{action.label}</Text>
           </Pressable>
-          <Pressable onPress={() => dismissToast(toast.id)} accessibilityRole="button" accessibilityLabel="알림 닫기" hitSlop={8}>
+          <Pressable
+            onPress={() => dismissToast(toast.id)}
+            accessibilityRole="button"
+            accessibilityLabel="알림 닫기"
+            // 앞 버튼과의 간격 · 토스트의 오른쪽 여백을 누르는 칸으로 쓴다 — 좁은 폰에서 글 자리가 줄지 않게.
+            style={{ ...TOUCH, marginLeft: -spacing.md, marginRight: -spacing.md }}
+          >
             <Ionicons name="close" size={16} color={colors.textFaint} />
           </Pressable>
         </View>
@@ -134,6 +139,18 @@ function ToastItem({ toast }: { toast: Toast }) {
     </Animated.View>
   );
 }
+
+/**
+ * 토스트 안 버튼의 누르는 칸. 폰 브라우저에서는 hitSlop 이 안 먹어 실제 크기로 주고, 위아래로 커진 만큼은 토스트의
+ * 여백(12) 안에서 도로 뺀다 — 토스트가 두꺼워지지 않는다.
+ */
+const TOUCH = {
+  minWidth: TOUCH_MIN,
+  minHeight: TOUCH_MIN,
+  marginVertical: -spacing.sm,
+  alignItems: 'center',
+  justifyContent: 'center',
+} as const;
 
 const styles = StyleSheet.create({
   host: {

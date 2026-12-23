@@ -32,7 +32,7 @@ import { useAsync } from '../src/lib/useAsync';
 import { useAuth } from '../src/state/auth';
 import { AccountNoticeCard } from '../src/components/AccountNoticeCard';
 import { useKeyboardShortcuts } from '../src/lib/shortcuts';
-import { fontSize, spacing, useTheme } from '../src/theme';
+import { TOUCH_MIN, fontSize, spacing, useTheme } from '../src/theme';
 
 export default function ReposScreen() {
   const { colors } = useTheme();
@@ -156,8 +156,7 @@ export default function ReposScreen() {
                 onPress={() => router.push('/help')}
                 accessibilityRole="button"
                 accessibilityLabel="사용법 열기"
-                hitSlop={12}
-                style={{ paddingHorizontal: spacing.sm }}
+                style={{ minWidth: TOUCH_MIN, minHeight: TOUCH_MIN, alignItems: 'center', justifyContent: 'center' }}
               >
                 <Ionicons name="help-circle-outline" size={24} color={colors.textMuted} />
               </Pressable>
@@ -165,8 +164,7 @@ export default function ReposScreen() {
                 onPress={() => router.push('/settings')}
                 accessibilityRole="button"
                 accessibilityLabel="내 정보"
-                hitSlop={12}
-                style={{ paddingHorizontal: spacing.md }}
+                style={{ minWidth: TOUCH_MIN, minHeight: TOUCH_MIN, alignItems: 'center', justifyContent: 'center' }}
               >
                 <Ionicons name="person-circle-outline" size={24} color={colors.textMuted} />
               </Pressable>

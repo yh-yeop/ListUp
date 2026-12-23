@@ -6,7 +6,7 @@ import { ROLE_DESCRIPTION, ROLE_LABEL, type Role } from '@listup/shared';
 import { Body, Caption, Card, Divider, Row, Screen, Subtitle, Title } from '../src/components/ui';
 import { SHORTCUTS, shortcutsSupported } from '../src/lib/shortcuts';
 import { useAuth } from '../src/state/auth';
-import { fontSize, monoFont, radius, spacing, useTheme } from '../src/theme';
+import { TOUCH_MIN, fontSize, monoFont, radius, spacing, useTheme } from '../src/theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -219,7 +219,7 @@ function HelpLink({
           onPress={() => router.push(href)}
           accessibilityRole="link"
           accessibilityLabel={label}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          style={({ pressed }) => ({ minHeight: TOUCH_MIN, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
         >
           {content}
         </Pressable>

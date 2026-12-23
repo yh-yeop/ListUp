@@ -87,7 +87,7 @@ import {
 import { TransferBusy, runTransfer, useFinishedSeq, useUploadActive } from '../../../src/lib/transfer-store';
 import { useAsync } from '../../../src/lib/useAsync';
 import { useAuth } from '../../../src/state/auth';
-import { fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
+import { TOUCH_MIN, fontSize, monoFont, radius, spacing, useTheme } from '../../../src/theme';
 
 /** 되돌리기 버튼을 줄 수 없을 때의 안내. */
 const TRASH_HINT = '변경 이력 → 휴지통에서 되돌릴 수 있습니다.';
@@ -1468,7 +1468,7 @@ function SortBar({ order, onChange }: { order: SortOrder; onChange: (order: Sort
     <View
       role="toolbar"
       aria-label="정렬"
-      style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm }}
+      style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}
     >
       <Caption>정렬</Caption>
       {SORT_KEYS.map((key) => {
@@ -1480,23 +1480,30 @@ function SortBar({ order, onChange }: { order: SortOrder; onChange: (order: Sort
             accessibilityRole="button"
             accessibilityLabel={`${SORT_LABEL[key]}순 정렬${active ? `, 지금 ${direction(key, order.desc)}` : ''}`}
             aria-pressed={active}
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 2,
-              paddingVertical: spacing.xs,
-              paddingHorizontal: spacing.md,
-              borderRadius: radius.pill,
-              backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
-              opacity: pressed ? 0.7 : 1,
-            })}
+            // 보이는 알약은 그대로(약 26), 누르는 칸만 TOUCH_MIN — Chip 과 같다.
+            style={{ minHeight: TOUCH_MIN, justifyContent: 'center' }}
           >
-            <Text style={{ color: active ? colors.accent : colors.textMuted, fontSize: fontSize.sm, fontWeight: '600' }}>
-              {SORT_LABEL[key]}
-            </Text>
-            {active ? (
-              <Ionicons name={order.desc ? 'arrow-down' : 'arrow-up'} size={13} color={colors.accent} />
-            ) : null}
+            {({ pressed }) => (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 2,
+                  paddingVertical: spacing.xs,
+                  paddingHorizontal: spacing.md,
+                  borderRadius: radius.pill,
+                  backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
+                  opacity: pressed ? 0.7 : 1,
+                }}
+              >
+                <Text style={{ color: active ? colors.accent : colors.textMuted, fontSize: fontSize.sm, fontWeight: '600' }}>
+                  {SORT_LABEL[key]}
+                </Text>
+                {active ? (
+                  <Ionicons name={order.desc ? 'arrow-down' : 'arrow-up'} size={13} color={colors.accent} />
+                ) : null}
+              </View>
+            )}
           </Pressable>
         );
       })}

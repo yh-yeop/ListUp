@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Link, router } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import {
   Body,
   Button,
@@ -14,6 +14,7 @@ import {
   PasswordInput,
   Screen,
   Subtitle,
+  TextLink,
   Title,
 } from '../src/components/ui';
 import { RememberLogin } from '../src/components/RememberLogin';
@@ -166,29 +167,19 @@ export default function LoginScreen() {
             <Button label="로그인" onPress={submit} loading={busy} disabled={lockedFor > 0} full />
 
             <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: spacing.lg }}>
-              <Pressable
+              <TextLink
+                label="비밀번호를 잊었나요?"
+                muted
                 onPress={() =>
                   router.push({ pathname: '/reset-password', params: email.trim() ? { email: email.trim() } : {} })
                 }
-                accessibilityRole="link"
-                hitSlop={12}
-              >
-                <Body muted style={{ fontSize: fontSize.sm }}>
-                  비밀번호를 잊었나요?
-                </Body>
-              </Pressable>
-              <Pressable onPress={() => router.push('/forgot-id')} accessibilityRole="link" hitSlop={12}>
-                <Body muted style={{ fontSize: fontSize.sm }}>
-                  아이디를 잊었나요?
-                </Body>
-              </Pressable>
+              />
+              <TextLink label="아이디를 잊었나요?" muted onPress={() => router.push('/forgot-id')} />
             </View>
 
-            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: spacing.xs }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.xs }}>
               <Body muted>계정이 없으신가요?</Body>
-              <Link href="/signup" style={{ color: colors.accent, fontWeight: '600' }}>
-                회원가입
-              </Link>
+              <TextLink label="회원가입" onPress={() => router.push('/signup')} />
             </View>
           </Card>
 
@@ -197,22 +188,21 @@ export default function LoginScreen() {
               flexDirection: 'row',
               flexWrap: 'wrap',
               justifyContent: 'center',
+              alignItems: 'center',
               gap: spacing.xs,
             }}
           >
             <Body muted style={{ fontSize: fontSize.xs }}>
               서버: {activeServer ? serverTitle(activeServer) : '고르지 않음'}
             </Body>
-            <Pressable onPress={openServerList} accessibilityRole="link" hitSlop={12}>
-              <Body style={{ color: colors.accent, fontSize: fontSize.xs, fontWeight: '600' }}>
-                {IS_CLIENT_BUILD || servers.length > 1 ? '다른 서버' : '바꾸기'}
-              </Body>
-            </Pressable>
+            <TextLink
+              label={IS_CLIENT_BUILD || servers.length > 1 ? '다른 서버' : '바꾸기'}
+              small
+              onPress={openServerList}
+            />
           </View>
 
-          <Pressable onPress={() => router.push('/help')} accessibilityRole="link" hitSlop={12} style={{ alignSelf: 'center' }}>
-            <Body style={{ color: colors.accent, fontSize: fontSize.sm, fontWeight: '600' }}>처음이세요? ListUp 사용법</Body>
-          </Pressable>
+          <TextLink label="처음이세요? ListUp 사용법" onPress={() => router.push('/help')} style={{ alignSelf: 'center' }} />
         </View>
       </Screen>
     </KeyboardAvoidingView>
