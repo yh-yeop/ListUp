@@ -32,7 +32,9 @@ import { ProposalStatusBadge } from '../../src/components/ProposalStatusBadge';
 import { ApiError, api } from '../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess } from '../../src/lib/dialogs';
 import { downloadFile } from '../../src/lib/files';
+import { listRepoFolder } from '../../src/lib/folder-compare';
 import { countChanges } from '../../src/lib/pure/confirm-text';
+import { describeReproposal, planReproposal } from '../../src/lib/pure/repropose';
 import { useAsync } from '../../src/lib/useAsync';
 import { useAuth } from '../../src/state/auth';
 import { fontSize, monoFont, radius, spacing, useTheme } from '../../src/theme';
@@ -50,7 +52,7 @@ export default function ProposalDetailScreen() {
   const [action, setAction] = useState<string | null>(null);
   // 오류는 누른 자리 가까이에 — 의견 등록 실패는 맨 아래 의견 칸에, 반영·닫기·다시 열기 실패는 그 버튼 줄 위에.
   // (한 곳에만 띄우면 긴 파일 목록 아래에서 의견을 쓰던 사람이 실패를 못 본다.)
-  const [actionError, setActionError] = useState<{ where: 'comment' | 'action'; message: string } | null>(null);
+  const [actionError, setActionError] = useState<{ where: 'comment' | 'action' | 'repropose'; message: string } | null>(null);
   // 닫기를 누르면 이유를 적는 칸을 연다(선택). 이유는 닫은 사람의 의견으로 남아 작성자가 "내 제안"에서 본다.
   const [closing, setClosing] = useState(false);
   const [closeReason, setCloseReason] = useState('');
@@ -130,6 +132,46 @@ export default function ProposalDetailScreen() {
     );
   }
 
+  /**
+   * 충돌한 제안을 지금 저장소 기준으로 다시 낸다 — 담긴 파일은 서버에 있어 다시 올리지 않는다. 새 제안부터 만들고 이것을
+   * 닫는다: 거꾸로 하면 만들기가 막혔을 때 제안이 사라진 것처럼 보인다.
+   */
+  async function repropose() {
+    if (!proposal || action !== null) return;
+    setAction('repropose');
+    setActionError(null);
+    try {
+      const head = await listRepoFolder(proposal.repoId, '');
+      const plan = planReproposal(proposal.changes, new Map(head.map((file) => [file.path, file.blobHash])));
+      if (plan.changes.length === 0) {
+        notify('이미 저장소에 모두 반영되어 있습니다.', '바꿀 것이 남지 않아 새로 제안하지 않았습니다. 이 제안은 닫아도 됩니다.');
+        return;
+      }
+      const ok = await confirmAction({
+        title: '최신 상태로 다시 제안할까요?',
+        message: describeReproposal(plan, proposal.number),
+        confirmLabel: '다시 제안',
+      });
+      if (!ok) return;
+      const { proposal: fresh } = await api.createProposal(proposal.repoId, {
+        title: proposal.title,
+        description: proposal.description || undefined,
+        changes: plan.changes,
+      });
+      try {
+        await api.closeProposal(proposal.id, `#${fresh.number} 로 다시 제안함`);
+        notifySuccess(`#${fresh.number} 로 다시 제안했습니다.`);
+      } catch {
+        notifyError(`#${fresh.number} 로 다시 제안했지만 이전 제안을 닫지 못했습니다.`, `#${proposal.number} 을 열어 닫아 주세요.`);
+      }
+      router.replace(`/proposal/${fresh.id}`);
+    } catch (err) {
+      setActionError({ where: 'repropose', message: err instanceof ApiError ? err.message : '다시 제안하지 못했습니다.' });
+    } finally {
+      setAction(null);
+    }
+  }
+
   async function submitComment() {
     if (!proposal || !comment.trim()) return;
     await run('comment', async () => {
@@ -190,7 +232,7 @@ export default function ProposalDetailScreen() {
               </Row>
               <Caption style={{ color: colors.warning }}>
                 {user?.id === proposal.author.id
-                  ? '이 제안을 만든 뒤 아래 파일이 저장소에서 바뀌었거나, 이름이 겹치는 파일·폴더가 생겼습니다. 저장소의 최신 상태를 확인한 뒤 다시 제안해 주세요.'
+                  ? '이 제안을 만든 뒤 아래 파일이 저장소에서 바뀌었거나, 이름이 겹치는 파일·폴더가 생겼습니다. 최신 상태로 다시 제안하면 담은 파일을 다시 올리지 않고 이어 갈 수 있습니다.'
                   : '이 제안을 만든 뒤 아래 파일이 저장소에서 바뀌었거나, 이름이 겹치는 파일·폴더가 생겼습니다. 작성자가 최신 내용으로 다시 제안해야 반영할 수 있습니다.'}
               </Caption>
               {proposal.conflicts.map((path) => (
@@ -198,6 +240,17 @@ export default function ProposalDetailScreen() {
                   {path}
                 </Body>
               ))}
+              {actionError?.where === 'repropose' ? <ErrorNotice message={actionError.message} /> : null}
+              {user?.id === proposal.author.id ? (
+                <Button
+                  label="최신 상태로 다시 제안"
+                  icon="refresh-outline"
+                  compact
+                  onPress={() => void repropose()}
+                  loading={action === 'repropose'}
+                  disabled={action !== null}
+                />
+              ) : null}
             </Card>
           ) : null}
 
