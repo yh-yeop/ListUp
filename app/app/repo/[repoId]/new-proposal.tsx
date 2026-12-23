@@ -23,6 +23,7 @@ import {
 import { ApiError, api, getMaxUploadBytes, getServerLimits } from '../../../src/api/client';
 import { confirmAction, notify, notifyError } from '../../../src/lib/dialogs';
 import { pickFiles } from '../../../src/lib/files';
+import { describeTooManyChanges } from '../../../src/lib/pure/proposal-parts';
 import { duplicateKeys, isPathStaged, mergeStaged, type StagedChange } from '../../../src/lib/pure/staged-changes';
 import { OFFLINE_HINT } from '../../../src/lib/pure/transfer-report';
 import { canonicalPath, usablePath } from '../../../src/lib/pure/upload-check';
@@ -119,6 +120,19 @@ export default function NewProposalScreen() {
       const tooLarge = sources.filter((source) => source.size > maxBytes).map((source) => source.name);
       const accepted = sources.filter((source) => source.size <= maxBytes);
       const added: StagedChange[] = [];
+      // 서버가 쓰는 모양으로. 쓸 수 없는 이름은 그대로 담아 경로 칸에서 고치게 한다(제출 때 막는다).
+      const items = accepted.map((source) => ({
+        source,
+        path: canonicalPath(targetFolder ? `${targetFolder}/${source.name}` : source.name),
+      }));
+      // 제안 하나에 담을 수 있는 수를 넘으면 보내기 전에 막는다 — 다 올린 뒤 제출에서야 막히지 않게.
+      const already = new Set(stagedRef.current.map((change) => canonicalPath(change.path)));
+      const fresh = new Set(items.map((item) => item.path).filter((path) => !already.has(path)));
+      const tooMany = describeTooManyChanges(stagedRef.current.length + fresh.size);
+      if (tooMany) {
+        setError(tooMany);
+        return;
+      }
       if (accepted.length > 0) {
         // 제안용 blob 은 미리 나눠 올려 둔다. 저장소 내용은 아직 그대로다.
         let handle;
@@ -130,17 +144,7 @@ export default function NewProposalScreen() {
             cancelMessage: '담던 파일은 끊습니다. 그때까지 다 담은 파일은 제안에 남습니다.',
             owner: 'screen',
             totalFiles: accepted.length,
-            task: (report, signal) =>
-              uploadMany(
-                repoId,
-                accepted.map((source) => ({
-                  source,
-                  // 서버가 쓰는 모양으로. 쓸 수 없는 이름은 그대로 담아 경로 칸에서 고치게 한다(제출 때 막는다).
-                  path: canonicalPath(targetFolder ? `${targetFolder}/${source.name}` : source.name),
-                })),
-                report,
-                signal,
-              ),
+            task: (report, signal) => uploadMany(repoId, items, report, signal),
           });
         } catch (err) {
           if (err instanceof TransferBusy) return;
@@ -232,6 +236,11 @@ export default function NewProposalScreen() {
     }
     if (staged.length === 0) {
       setError('바꿀 파일을 하나 이상 담아 주세요.');
+      return;
+    }
+    const tooMany = describeTooManyChanges(staged.length);
+    if (tooMany) {
+      setError(tooMany);
       return;
     }
 

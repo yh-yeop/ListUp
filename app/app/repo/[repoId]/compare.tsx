@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, Switch, Text, View } from 'react-native';
-import { MAX_FILES_PER_REPO, formatBytes, hasRole, type RepoSummary } from '@listup/shared';
+import { MAX_FILES_PER_REPO, MAX_PROPOSAL_CHANGES, formatBytes, hasRole, type RepoSummary } from '@listup/shared';
 import {
   Badge,
   Body,
@@ -25,6 +25,7 @@ import { confirmAction, notify, notifyError, notifySuccess } from '../../../src/
 import { compareFolder, listRepoFolder, type RepoFile } from '../../../src/lib/folder-compare';
 import { localFolderSupported, pickLocalFolder, type LocalEntry, type LocalFolder } from '../../../src/lib/local-folder';
 import { OFFLINE_HINT, describeCommitFailure } from '../../../src/lib/pure/transfer-report';
+import { createInParts, proposalPartCount, splitProposal } from '../../../src/lib/pure/proposal-parts';
 import { checkUploadPlan, describeSkippedNames, describeUploadCheck, splitByName } from '../../../src/lib/pure/upload-check';
 import { CommitFailed, committingProgress, isAbandoned, uploadAndCommit, uploadMany } from '../../../src/lib/transfer';
 import { TransferBusy, runTransfer, useTransferBusy } from '../../../src/lib/transfer-store';
@@ -236,7 +237,10 @@ export default function CompareScreen() {
       message:
         `${formatBytes(totalBytes)} · ${where} 아래에 내 폴더와 같은 폴더 구조로.` +
         skippedLines.map((line) => `\n${line}`).join('') +
-        (isEditor ? '' : '\n열람 권한이라 저장소는 그대로이고, 편집자가 제안을 확인한 뒤 반영합니다.'),
+        (isEditor ? '' : '\n열람 권한이라 저장소는 그대로이고, 편집자가 제안을 확인한 뒤 반영합니다.') +
+        (!isEditor && valid.length > MAX_PROPOSAL_CHANGES
+          ? `\n제안 하나에는 ${MAX_PROPOSAL_CHANGES}개까지라 제안 ${proposalPartCount(valid.length)}개로 나눕니다.`
+          : ''),
       confirmLabel: '올리기',
     });
     if (!ok) return;
@@ -279,32 +283,47 @@ export default function CompareScreen() {
           committingLabel: '제안 만드는 중',
           task: async (report, signal) => {
             const outcome = await uploadMany(repoId, uploadItems, report, signal);
-            if (outcome.uploaded.length === 0 || isAbandoned(signal)) return { ...outcome, proposal: null };
+            if (outcome.uploaded.length === 0 || isAbandoned(signal)) return { ...outcome, proposals: [], failure: null };
             report(committingProgress(uploadItems));
             try {
-              const created = await api.createProposal(repoId, {
-                title: `내 폴더에서 ${outcome.uploaded.length}개 추가`,
-                description: `'${folderLabel}' 와 견줘 저장소에 없던 파일입니다.`,
-                changes: outcome.uploaded.map(({ item, blob }) => ({ path: item.path, blobHash: blob.hash })),
-              });
-              return { ...outcome, proposal: created.proposal };
+              const changes = outcome.uploaded.map(({ item, blob }) => ({ path: item.path, blobHash: blob.hash }));
+              const { created, failure } = await createInParts(
+                splitProposal(`내 폴더에서 ${changes.length}개 추가`, changes),
+                async (part) =>
+                  (
+                    await api.createProposal(repoId, {
+                      title: part.title,
+                      description: `'${folderLabel}' 와 견줘 저장소에 없던 파일입니다.`,
+                      changes: part.changes,
+                    })
+                  ).proposal,
+              );
+              return { ...outcome, proposals: created, failure };
             } catch (err) {
               throw new CommitFailed(err, outcome.uploaded.length);
             }
           },
         });
-        const { uploaded, failures, cancelled, offline, proposal } = await handle.promise;
+        const { uploaded, failures, cancelled, offline, proposals, failure } = await handle.promise;
         if (isAbandoned(handle.signal)) return;
-        if (proposal) {
-          if (offline) {
+        if (proposals.length > 0) {
+          if (failure) {
+            // 나눈 제안의 앞부분은 이미 만들어졌다 — 전부 실패한 것처럼 말하지 않는다.
+            notifyError(
+              `제안 ${proposals.length}개를 만들었지만 파일 ${failure.left}개는 담지 못했습니다.`,
+              failure.error instanceof ApiError ? failure.error.message : undefined,
+            );
+          } else if (offline) {
             notifyError(`연결이 끊겼습니다 — 다 올린 ${uploaded.length}개로 제안을 만들었습니다.`, OFFLINE_HINT);
           } else if (failures.length > 0) {
             const why = failures.slice(0, 3).map((f) => `${f.item.path}: ${f.message}`).join('\n');
             notifyError(`${failures.length}개는 올리지 못했습니다.`, why);
           } else if (cancelled) notify(`멈췄습니다 — 다 올린 ${uploaded.length}개로 제안을 만들었습니다.`);
           // 그사이 다른 화면으로 갔으면 끌고 가지 않고 알리기만 한다.
-          if (mountedRef.current) router.push(`/proposal/${proposal.id}`);
-          else notifySuccess(`제안 #${proposal.number} 을 만들었습니다.`);
+          if (mountedRef.current) {
+            router.push(proposals.length === 1 ? `/proposal/${proposals[0].id}` : `/repo/${repoId}/proposals`);
+          } else if (proposals.length === 1) notifySuccess(`제안 #${proposals[0].number} 을 만들었습니다.`);
+          else notifySuccess(`제안 ${proposals.length}개를 만들었습니다.`);
           return;
         }
         if (cancelled) notify('멈췄습니다.', '제안을 만들지 않았습니다.');

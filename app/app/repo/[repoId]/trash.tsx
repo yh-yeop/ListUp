@@ -3,6 +3,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, Text, View } from 'react-native';
 import {
+  MAX_PROPOSAL_CHANGES,
   MAX_TRASH_ENTRIES,
   formatBytes,
   formatRelativeTime,
@@ -28,6 +29,7 @@ import {
 import { ApiError, api } from '../../../src/api/client';
 import { confirmAction, notify, notifyError, notifySuccess } from '../../../src/lib/dialogs';
 import { downloadFromRepo } from '../../../src/lib/files';
+import { proposalPartCount } from '../../../src/lib/pure/proposal-parts';
 import { MISSING_FEATURE_MESSAGE, isMissingFeature, restoreFiles } from '../../../src/lib/restore';
 import { useAsync } from '../../../src/lib/useAsync';
 import { fontSize, spacing, useTheme } from '../../../src/theme';
@@ -101,7 +103,10 @@ export default function TrashScreen() {
       message:
         (one ? entries[0].path : `${entries.slice(0, 3).map((e) => e.path).join('\n')}${entries.length > 3 ? `\n외 ${entries.length - 3}개` : ''}`) +
         `\n${formatBytes(total)} · 지우기 전 내용 그대로 원래 경로에 다시 둡니다.` +
-        (isEditor ? '' : '\n열람 권한이라 변경 제안을 만들고, 편집자가 확인한 뒤 반영합니다.'),
+        (isEditor ? '' : '\n열람 권한이라 변경 제안을 만들고, 편집자가 확인한 뒤 반영합니다.') +
+        (!isEditor && entries.length > MAX_PROPOSAL_CHANGES
+          ? `\n제안 하나에는 ${MAX_PROPOSAL_CHANGES}개까지라 제안 ${proposalPartCount(entries.length)}개로 나눕니다.`
+          : ''),
       confirmLabel: isEditor ? '되돌리기' : '제안 만들기',
     });
     if (!ok) return;
@@ -116,7 +121,10 @@ export default function TrashScreen() {
         },
       );
       if (result.kind === 'proposal') {
-        router.push(`/proposal/${result.proposalId}`);
+        if (result.left > 0) {
+          notifyError(`${result.left}개는 제안에 담지 못했습니다.`, `나머지로 제안 ${result.proposalIds.length}개를 만들었습니다.`);
+        }
+        router.push(result.proposalIds.length === 1 ? `/proposal/${result.proposalIds[0]}` : `/repo/${repoId}/proposals`);
         return;
       }
       notifySuccess(one ? `${entries[0].name} 을(를) 되돌렸습니다.` : `${entries.length}개를 되돌렸습니다.`);

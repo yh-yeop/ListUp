@@ -109,7 +109,7 @@ export default function VersionsScreen() {
         message: `되돌림: ${path} (${when} 버전)`,
       });
       if (result.kind === 'proposal') {
-        router.push(`/proposal/${result.proposalId}`);
+        router.push(`/proposal/${result.proposalIds[0]}`);
         return;
       }
       notifySuccess(`${when} 버전으로 되돌렸습니다.`);
