@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  MAX_BLOBS,
   MAX_SESSIONS,
   SESSION_TTL_MS,
+  forgetBlobs,
   forgetSession,
+  lookupBlobs,
   lookupSession,
+  parseBlobs,
   parseSessions,
   pruneSessions,
+  rememberBlobs,
   rememberSession,
   sessionKey,
   type SessionMemo,
@@ -112,5 +117,36 @@ describe('기억하기·잊기', () => {
     assert.equal(lookupSession(memo, 'k4', now), null);
     assert.equal(lookupSession(memo, 'k5', now), 'up_5');
     assert.equal(lookupSession(memo, `k${MAX_SESSIONS + 4}`, now), `up_${MAX_SESSIONS + 4}`);
+  });
+});
+
+describe('다 올렸지만 커밋하지 못한 파일의 기억', () => {
+  const hash = (n: number) => n.toString(16).padStart(64, '0');
+
+  it('기억한 것만 찾고, 20시간이 지나면 잊는다', () => {
+    const memo = rememberBlobs({}, [['k1', hash(1)], ['k2', hash(2)]], 1000);
+    assert.deepEqual([...lookupBlobs(memo, ['k1', 'k3', 'toString'], 2000)], [['k1', hash(1)]]);
+    assert.equal(lookupBlobs(memo, ['k1'], 1000 + SESSION_TTL_MS).size, 0);
+    assert.deepEqual(Object.keys(rememberBlobs(memo, [['k4', hash(4)]], 1000 + SESSION_TTL_MS)), ['k4']);
+  });
+
+  it('반영한 뒤에는 그 파일만 잊는다', () => {
+    const memo = rememberBlobs({}, [['k1', hash(1)], ['k2', hash(2)]], 1000);
+    assert.deepEqual(Object.keys(forgetBlobs(memo, ['k1'])), ['k2']);
+  });
+
+  it('깨진 글·해시가 아닌 값은 버린다', () => {
+    assert.deepEqual(parseBlobs('{{'), {});
+    assert.deepEqual(parseBlobs('[]'), {});
+    const ok = { hash: hash(1), at: 5 };
+    assert.deepEqual(parseBlobs(JSON.stringify({ a: ok, b: { hash: 'x', at: 5 }, c: null, d: { hash: hash(2) } })), { a: ok });
+  });
+
+  it('너무 많으면 오래된 것부터 잊는다', () => {
+    const old = rememberBlobs({}, [['옛것', hash(1)]], 1000);
+    const many = Array.from({ length: MAX_BLOBS }, (_, i): [string, string] => [`k${i}`, hash(i)]);
+    const memo = rememberBlobs(old, many, 2000);
+    assert.equal(Object.keys(memo).length, MAX_BLOBS);
+    assert.equal('옛것' in memo, false);
   });
 });

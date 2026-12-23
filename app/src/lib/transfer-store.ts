@@ -186,9 +186,9 @@ export async function cancelTransfer(id: number): Promise<void> {
  * 중인 전송이 없으면 조용히 돌아간다(세션이 끊긴 안내는 로그인 화면이 따로 한다).
  */
 export function abortAllTransfers(reason: 'unauthorized' | 'target' = 'target'): void {
-  const running = [...controllers.entries()].filter(([, controller]) => !controller.signal.aborted);
-  if (running.length === 0) return;
-  for (const [id, controller] of running) {
+  // 사용자가 이미 멈춘 것도 그때까지 올린 파일을 커밋하는 중일 수 있다 — 그것도 새 서버로 보내지 않게 그만둔다.
+  if (controllers.size === 0) return;
+  for (const [id, controller] of controllers) {
     patchJob(id, { cancelling: true });
     abandonTransfer(controller);
   }
@@ -198,7 +198,8 @@ export function abortAllTransfers(reason: 'unauthorized' | 'target' = 'target'):
 
 /** 진행 중인 전송이 있는지 — 같은 서버의 다른 주소로 바꿔 붙어도 되는지 볼 때 쓴다(state/auth). */
 export function hasRunningTransfers(): boolean {
-  return [...controllers.values()].some((controller) => !controller.signal.aborted);
+  // 멈춘 전송도 끝날 때까지는(다 올린 파일을 커밋하는 중일 수 있다) 진행 중이다.
+  return controllers.size > 0;
 }
 
 // 서버가 바뀌거나 토큰이 사라지면(로그아웃·401 로 세션 끊김) 옛 서버의 전송을 이어 가지 않는다.

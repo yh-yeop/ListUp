@@ -165,3 +165,18 @@ describe('transferStopReason', () => {
     assert.equal(transferStopReason({ serverChanged: false, token: 'fresh' }), null);
   });
 });
+
+describe('describeCommitFailure — 연결 때문에 못 한 커밋', () => {
+  const lost = (status: number) => Object.assign(new Error('서버에 연결하지 못했습니다.'), { status });
+
+  it('다시 올리면 바로 반영된다고 알린다', () => {
+    for (const status of [0, 502, 530]) {
+      assert.match(describeCommitFailure(lost(status), 40).message ?? '', /다시 보내지 않고 바로 반영합니다/, String(status));
+    }
+  });
+
+  it('제안과 다른 실패에는 붙이지 않는다', () => {
+    assert.doesNotMatch(describeCommitFailure(lost(0), 40, 'proposal').message ?? '', /바로 반영/);
+    assert.doesNotMatch(describeCommitFailure(lost(409), 40).message ?? '', /바로 반영/);
+  });
+});

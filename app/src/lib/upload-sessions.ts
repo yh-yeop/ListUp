@@ -1,9 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  forgetBlobs,
   forgetSession,
+  lookupBlobs,
   lookupSession,
+  parseBlobs,
   parseSessions,
   pruneSessions,
+  rememberBlobs,
   rememberSession,
   type SessionMemo,
 } from './pure/upload-sessions';
@@ -46,4 +50,34 @@ export function rememberUpload(key: string, uploadId: string): Promise<void> {
 /** 세션을 잊는다 — 다 올렸거나, 멈췄거나, 다시 쓸 수 없을 때. */
 export function forgetUpload(key: string): Promise<void> {
   return update((memo, now) => pruneSessions(forgetSession(memo, key), now));
+}
+
+/** 다 올렸지만 커밋하지 못한 파일의 해시 — 세션과 수명은 같고, 수가 많아 따로 둔다. */
+const BLOBS_KEY = 'listup.uploadedBlobs';
+
+function updateBlobs(change: (memo: ReturnType<typeof parseBlobs>, now: number) => ReturnType<typeof parseBlobs>): Promise<void> {
+  queue = queue
+    .then(async () => {
+      const memo = parseBlobs(await AsyncStorage.getItem(BLOBS_KEY).catch(() => null));
+      await AsyncStorage.setItem(BLOBS_KEY, JSON.stringify(change(memo, Date.now())));
+    })
+    .catch(() => undefined);
+  return queue;
+}
+
+/** 이 키들 가운데 이미 다 올려 둔 것(키 → 해시). */
+export async function rememberedBlobs(keys: readonly string[]): Promise<Map<string, string>> {
+  await queue;
+  const raw = await AsyncStorage.getItem(BLOBS_KEY).catch(() => null);
+  return raw ? lookupBlobs(parseBlobs(raw), keys, Date.now()) : new Map();
+}
+
+/** 다 올린 파일들을 한 번에 기억한다 — 파일마다 쓰면 폴더가 클수록 느려진다. */
+export function rememberUploadedBlobs(blobs: readonly [key: string, hash: string][]): Promise<void> {
+  return updateBlobs((memo, now) => rememberBlobs(memo, blobs, now));
+}
+
+/** 반영했거나 서버에 없는 것을 잊는다. */
+export function forgetUploadedBlobs(keys: readonly string[]): Promise<void> {
+  return updateBlobs((memo) => forgetBlobs(memo, keys));
 }

@@ -90,3 +90,61 @@ export function forgetSession(memo: SessionMemo, key: string): SessionMemo {
   delete next[key];
   return next;
 }
+
+// ---------------------------------------------------------------------------
+// 다 올렸지만 커밋하지 못한 파일
+// ---------------------------------------------------------------------------
+
+/**
+ * 다 올린 파일의 내용 해시를 기억한다 — 커밋이 연결 때문에 실패했을 때, 같은 파일을 다시 올리면 바이트를 다시 보내지
+ * 않고 커밋부터 해 본다. 키와 기간은 세션과 같다(서버 GC 가 커밋되지 않은 내용을 치우기 전에 잊는다).
+ */
+export type BlobMemo = Record<string, { hash: string; at: number }>;
+
+/** 기억하는 파일 수 — 저장소 하나에 담을 수 있는 만큼이면 폴더 하나를 통째로 기억한다. */
+export const MAX_BLOBS = 5000;
+
+const isHash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
+export function parseBlobs(raw: string | null): BlobMemo {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+  return Object.fromEntries(
+    Object.entries(parsed as Record<string, { hash?: unknown; at?: unknown } | null>).flatMap(([key, entry]) =>
+      entry && isHash(entry.hash) && typeof entry.at === 'number' ? [[key, { hash: entry.hash, at: entry.at }]] : [],
+    ),
+  );
+}
+
+/** 이 키들 가운데 기억하고 있는 것(키 → 해시). */
+export function lookupBlobs(memo: BlobMemo, keys: readonly string[], now: number): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const key of keys) {
+    const entry = Object.prototype.hasOwnProperty.call(memo, key) ? memo[key] : undefined;
+    if (entry && entry.at > now - SESSION_TTL_MS) found.set(key, entry.hash);
+  }
+  return found;
+}
+
+/** 다 올린 파일들을 기억한다. 오래된 것과 넘치는 것은 이때 잊는다. */
+export function rememberBlobs(memo: BlobMemo, blobs: readonly [key: string, hash: string][], now: number): BlobMemo {
+  const next: BlobMemo = { ...memo };
+  for (const [key, hash] of blobs) next[key] = { hash, at: now };
+  return Object.fromEntries(
+    Object.entries(next)
+      .filter(([, entry]) => entry.at > now - SESSION_TTL_MS)
+      .sort(([, a], [, b]) => b.at - a.at)
+      .slice(0, MAX_BLOBS),
+  );
+}
+
+export function forgetBlobs(memo: BlobMemo, keys: readonly string[]): BlobMemo {
+  const gone = new Set(keys);
+  return Object.fromEntries(Object.entries(memo).filter(([key]) => !gone.has(key)));
+}

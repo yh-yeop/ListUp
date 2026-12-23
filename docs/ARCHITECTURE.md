@@ -91,6 +91,10 @@ users ──┬─< repo_members >─┬── repos ──┬─< repo_files >�
   실패(4xx·파일을 못 읽음)일 때뿐이고, 끊김·5xx 에는 남깁니다. 여러 파일이면 끊긴 파일 뒤의 나머지는
   「연결이 끊겨 보내지 못했습니다」로 남기고 멈춥니다. PC 앱 파일은 `folders.scan` 이 주는 `mtimeMs` 로
   가르므로, 그것을 주지 않는 1.9 PC 앱에서는 이어 가지 않고 처음부터 보냅니다.
+- **커밋도 다시 보냅니다** — 다 올린 뒤의 커밋이 연결 때문에 실패하면 같은 5분 창에서 다시 보냅니다(`lib/pure/commit-upload.ts`).
+  같은 내용을 다시 커밋해도 서버는 바꾸지 않습니다. 끝내 못 하면 올린 파일의 해시를 기기에 기억해(`listup.uploadedBlobs`,
+  세션과 같은 키·20시간, 5,000개) 같은 파일을 다시 올릴 때 바이트를 보내지 않고 커밋부터 하고, 서버가 그 내용을 이미
+  치웠으면(`400`) 그때 다시 올립니다.
 - **올리기 전 검사** — 파일·폴더 이름 겹침(파일 `a` 와 `a/b.txt`), 저장소 파일 수(5,000개)·용량(`maxRepoBytes`)은
   커밋에서야 막히면 다 올린 바이트가 헛것이 되므로, 앱이 바이트를 보내기 전에 서버와 같은 규칙으로 봅니다
   (`lib/pure/upload-check.ts`). 파일 화면은 저장소 전체 목록(`recursive=1`)을, 내 폴더와 비교는 이미 받은 그
@@ -273,7 +277,7 @@ app/
    ├─ lib/pure/               플랫폼 import 가 없는 순수 로직. 원래 파일이 다시 내보내고, app/test 가 node 로 검사
    │  ├─ versions.ts          버전 비교(compareVersions) ← updates
    │  ├─ transfer-plan.ts     이미 올라간 파일 건너뛰기 판정 ← transfer
-   │  ├─ upload-sessions.ts   끊긴 세션 기억 키(서버·저장소·경로·크기·고친 시각, 시각 모르면 없음)·20시간/200개 정리 ← upload-sessions
+   │  ├─ upload-sessions.ts   끊긴 세션 기억 키(서버·저장소·경로·크기·고친 시각, 시각 모르면 없음)·20시간/200개 정리, 커밋 못 한 파일의 해시 기억 ← upload-sessions
    │  ├─ transfer-report.ts   전송 단계 이름·멈출 수 있는지, 올린 결과·커밋 실패 토스트 문구 ← TransferProgress·repo/[repoId]/index·compare
    │  ├─ preview.ts           미리 볼 수 있는 파일인지(형식·크기), 앞뒤 파일, 글자 방식(UTF-8·EUC-KR) 읽기 ← repo/[repoId]/preview·index·SearchResults
    │  ├─ upload-check.ts      올리기 전 검사 — 파일·폴더 이름 겹침, 파일 수·용량 한도(서버 services/snapshots.ts · services/limits.ts 와 같은 규칙) ← repo/[repoId]/index·compare
@@ -282,6 +286,7 @@ app/
    │  ├─ proposal-parts.ts    제안 하나에 담는 수(200개)를 넘으면 「(1/3)」로 나누기, 도중에 막히면 만든 것·남은 수 ← restore·repo/[repoId]/compare·new-proposal
    │  ├─ chunk-reader.ts      올릴 파일의 조각 읽기 — 그 사이 바뀌거나 옮겨진 파일을 연결 끊김과 가름(FileUnreadable) ← transfer
    │  ├─ upload-queue.ts      여러 파일의 차례 — 2MB 까지는 셋을 함께, 큰 파일은 혼자. 멈춤·끊김·권한 없음 때 나머지 처리, 줄지 않는 진행률 ← transfer
+   │  ├─ commit-upload.ts     다 올린 파일의 커밋 — 끊기면 다시, 그 사이 남이 바꾼 파일(409 stale)은 덮어쓸지 뺄지, 응답을 잃은 자기 커밋을 남의 변경과 가름 ← transfer
    │  ├─ compare-core.ts      폴더 대조(이름 NFC/NFD 맞추기) ← folder-compare
    │  ├─ server-store.ts      서버 목록 읽기·정리, 예전 저장 키 이전 규칙(storeFromLegacy) ← state/servers
    │  ├─ repo-search.ts       저장소 찾기(이름 일치 먼저, 5개부터 칸을 보임) ← search

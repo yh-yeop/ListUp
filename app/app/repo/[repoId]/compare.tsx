@@ -257,7 +257,7 @@ export default function CompareScreen() {
       if (isEditor) {
         const handle = runTransfer({
           ...transfer,
-          task: (report, signal) => uploadAndCommit(repoId, uploadItems, report, signal),
+          task: (report, signal) => uploadAndCommit(repoId, uploadItems, report, signal, { known: null, askStale: async () => 'skip' }),
         });
         const { uploaded, failures, cancelled, offline } = await handle.promise;
         // 서버를 바꿨거나 로그아웃해 그만뒀다 — 스토어가 이미 알렸다.

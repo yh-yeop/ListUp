@@ -1,9 +1,17 @@
 import { File } from 'expo-file-system';
 import { ApiError, api, currentApiBaseUrl, type UploadSource } from '../api/client';
 import { desktopBridge } from './desktop';
-import { forgetUpload, rememberUpload, rememberedUpload } from './upload-sessions';
+import {
+  forgetUpload,
+  forgetUploadedBlobs,
+  rememberUpload,
+  rememberUploadedBlobs,
+  rememberedBlobs,
+  rememberedUpload,
+} from './upload-sessions';
 import type { CommitResult, UploadSession, UploadedBlob } from '@listup/shared';
 import { FileUnreadable, readPiece, readSlice } from './pure/chunk-reader';
+import { commitUploaded, type CommittedUpload } from './pure/commit-upload';
 import { isConnectionLoss } from './pure/request-retry';
 import type { UploadItem } from './pure/transfer-plan';
 import type { TransferPhase } from './pure/transfer-report';
@@ -19,7 +27,8 @@ export { remoteFilesOf, splitUnchanged, type RemoteFiles, type UploadItem } from
  * - 끊기면(프록시·터널의 502·503·504·52x 포함) 5분 동안 서버에 받은 위치를 물어 거기서부터 다시 보낸다. 그래도 안 되면 그만두되 서버의 세션은
  *   남기고 기기에 기억해 둔다 — 같은 파일을 다시 올리면 받은 데서 이어 간다(lib/upload-sessions.ts, 20시간).
  * - 조각 안에서도 보낸 바이트를 알려 줘 진행률이 부드럽다.
- * - 여러 파일·폴더는 다 올린 뒤 **커밋 하나**로 반영한다 — 파일마다 스냅샷이 생기지 않게.
+ * - 여러 파일·폴더는 다 올린 뒤 **커밋 하나**로 반영한다 — 파일마다 스냅샷이 생기지 않게. 커밋도 끊기면 같은 창에서
+ *   다시 보내고(pure/commit-upload), 끝내 못 하면 올린 내용을 기억해 다음에는 커밋부터 해 본다.
  */
 
 export interface UploadProgress {
@@ -425,26 +434,138 @@ export class CommitFailed extends Error {
   }
 }
 
+export interface CommitOptions {
+  /**
+   * 올리기로 했을 때 본 저장소의 내용(경로 → 해시). 주면 그 사이 바뀐 파일을 말없이 덮지 않는다(expect — API_LEVEL 7
+   * 서버가 보고, 옛 서버는 무시한다). 모르면 null.
+   */
+  known: ReadonlyMap<string, string> | null;
+  /** 그 사이 다른 사람이 바꾼 파일을 덮어쓸지, 그 파일만 뺄지. */
+  askStale(paths: string[]): Promise<'overwrite' | 'skip'>;
+}
+
+/** 409 의 details.stale. */
+function staleOf(err: unknown): string[] | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const stale = (err.details as { stale?: unknown } | undefined)?.stale;
+  return Array.isArray(stale) ? stale.filter((path): path is string => typeof path === 'string') : null;
+}
+
+/** 저장소의 지금 내용(경로 → 해시). 전체 목록을 주지 않는 옛 서버면 null. */
+async function currentHashes(repoId: string): Promise<Map<string, string> | null> {
+  const { tree } = await api.listFiles(repoId, '', undefined, { recursive: true });
+  return tree.recursive ? new Map(tree.files.map((file) => [file.path, file.blobHash])) : null;
+}
+
 /**
  * 파일 여러 개를 올려 커밋 하나로 반영한다. 하나도 못 올렸으면 커밋하지 않는다.
  * 도중에 멈춰도 그때까지 다 올린 파일은 반영한다 — 큰 폴더를 멈췄을 때 올린 만큼은 남게.
+ *
+ * 앞서 다 올렸지만 커밋하지 못한 파일(기억해 둔 해시)은 다시 보내지 않고 커밋에 바로 담는다. 서버가 그 내용을 이미
+ * 치웠으면(400) 그때 진짜로 올려 다시 커밋한다. leftOut 은 다른 사람이 바꿔 빼고 반영한 경로 — uploaded 에는 없다.
  */
 export async function uploadAndCommit(
   repoId: string,
   items: UploadItem[],
   onProgress: (progress: UploadProgress) => void,
-  signal?: AbortSignal,
-): Promise<UploadOutcome & { commit: CommitResult | null }> {
-  const outcome = await uploadMany(repoId, items, onProgress, signal);
-  if (outcome.uploaded.length === 0 || isAbandoned(signal)) return { ...outcome, commit: null };
-  onProgress(committingProgress(items));
-  try {
-    const commit = await api.commitFiles(
-      repoId,
-      outcome.uploaded.map(({ item, blob }) => ({ path: item.path, blobHash: blob.hash })),
+  signal: AbortSignal | undefined,
+  options: CommitOptions,
+): Promise<UploadOutcome & CommittedUpload> {
+  const keys = new Map(items.map((item) => [item, rememberKey(repoId, item.source)]));
+  const keysOf = (list: { item: UploadItem }[]) =>
+    list.map(({ item }) => keys.get(item)).filter((key): key is string => typeof key === 'string');
+  const memo = await rememberedBlobs(keysOf(items.map((item) => ({ item }))));
+
+  const kept: UploadOutcome['uploaded'] = [];
+  const toSend: UploadItem[] = [];
+  for (const item of items) {
+    const hash = memo.get(keys.get(item) ?? '');
+    if (hash === undefined) toSend.push(item);
+    else kept.push({ item, blob: { hash, size: item.source.size, name: item.source.name, mimeType: '' } });
+  }
+
+  let outcome: UploadOutcome =
+    toSend.length > 0
+      ? await uploadMany(repoId, toSend, onProgress, signal)
+      : { uploaded: [], failures: [], cancelled: false, offline: false };
+  let reused = kept;
+  /** 고른 차례로 — 커밋에 담을 것 전부. */
+  const ready = () => {
+    const done = new Map([...reused, ...outcome.uploaded].map((entry) => [entry.item, entry]));
+    return items.flatMap((item) => done.get(item) ?? []);
+  };
+  const remember = () =>
+    rememberUploadedBlobs(
+      ready().flatMap(({ item, blob }): [string, string][] => {
+        const key = keys.get(item);
+        return key ? [[key, blob.hash]] : [];
+      }),
     );
-    return { ...outcome, commit };
-  } catch (err) {
-    throw new CommitFailed(err, outcome.uploaded.length);
+  let remembered = kept.length > 0;
+
+  for (;;) {
+    const uploaded = ready();
+    if (uploaded.length === 0) return { ...outcome, uploaded, commit: null, leftOut: [] };
+    if (isAbandoned(signal)) {
+      // 로그인이 풀린 것이면 다시 들어와 같은 파일을 올릴 때 이어 간다.
+      void remember();
+      return { ...outcome, uploaded, commit: null, leftOut: [] };
+    }
+    onProgress(committingProgress(items));
+    // 멈춘 뒤에도 다 올린 것은 반영하므로 signal 은 넘기지 않는다. 그만둔 것은 assertAlive 가 본다.
+    const retry = new RetryWindow();
+    try {
+      const { commit, leftOut } = await commitUploaded(
+        uploaded.map(({ item, blob }) => ({
+          path: item.path,
+          blobHash: blob.hash,
+          seen: options.known ? (options.known.get(item.path) ?? null) : undefined,
+        })),
+        {
+          commit: (changes) => api.commitFiles(repoId, changes),
+          wait: async () => {
+            // 기다리는 동안 앱이 꺼져도 다음에 이어 가게, 처음 끊겼을 때 기억해 둔다.
+            if (!remembered) {
+              remembered = true;
+              void remember();
+            }
+            // 올리다 이미 5분을 기다린 뒤면 또 기다리지 않는다.
+            if (outcome.offline) throw new TransferOffline();
+            await retry.wait();
+          },
+          isConnectionLoss: isOffline,
+          staleOf,
+          currentHashes: () => currentHashes(repoId),
+          askStale: options.askStale,
+          assertAlive: () => {
+            if (isAbandoned(signal)) throw new TransferCancelled();
+          },
+        },
+      );
+      if (remembered) void forgetUploadedBlobs(keysOf(uploaded));
+      const left = new Set(leftOut);
+      return { ...outcome, uploaded: uploaded.filter(({ item }) => !left.has(item.path)), commit, leftOut };
+    } catch (err) {
+      if (isAbandoned(signal)) {
+        void remember();
+        return { ...outcome, uploaded, commit: null, leftOut: [] };
+      }
+      if (reused.length > 0 && err instanceof ApiError && err.status === 400) {
+        // 기억해 둔 내용이 서버에 없다(GC·다른 계정) — 잊고, 그 파일들만 진짜로 올려 다시.
+        void forgetUploadedBlobs(keysOf(reused));
+        const again = await uploadMany(repoId, reused.map(({ item }) => item), onProgress, signal);
+        reused = [];
+        remembered = false;
+        outcome = {
+          uploaded: [...outcome.uploaded, ...again.uploaded],
+          failures: [...outcome.failures, ...again.failures],
+          cancelled: outcome.cancelled || again.cancelled,
+          offline: outcome.offline || again.offline,
+        };
+        continue;
+      }
+      void remember();
+      throw new CommitFailed(err, uploaded.length);
+    }
   }
 }

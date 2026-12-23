@@ -579,7 +579,7 @@ export default function RepoFilesScreen() {
         label: '올리는 중',
         cancelMessage: '올리던 파일은 끊고, 그때까지 다 올린 파일만 저장소에 반영합니다.',
         totalFiles: items.length,
-        task: (report, signal) => uploadAndCommit(repoId, items, report, signal),
+        task: (report, signal) => uploadAndCommit(repoId, items, report, signal, { known: null, askStale: async () => 'skip' }),
       });
       const result = await handle.promise;
       // 서버를 바꿨거나 로그아웃해 그만뒀다 — 스토어가 이미 알렸다.

@@ -1,3 +1,5 @@
+import { isConnectionLoss } from './request-retry';
+
 /**
  * 전송 진행·결과를 사람에게 보일 말로 — 플랫폼 import 가 없는 순수 함수(app/test 가 node 에서 바로 불러
  * 검사한다). 진행 카드(components/TransferProgress.tsx)와 올리기 화면이 쓴다.
@@ -81,6 +83,9 @@ export const MAX_FAILURES_SHOWN = 3;
 /** 연결이 끊겨 그만뒀을 때 덧붙이는 안내 — 같은 파일을 다시 고르면 기억해 둔 세션에 이어 보낸다. */
 export const OFFLINE_HINT = '연결되면 같은 파일을 다시 올리세요. 받은 데서 이어 갑니다.';
 
+/** 다 올렸는데 커밋만 연결 때문에 못 했을 때 덧붙이는 안내. */
+export const RECOMMIT_HINT = '연결되면 같은 파일을 다시 올리세요. 다 보낸 파일은 다시 보내지 않고 바로 반영합니다.';
+
 /**
  * 파일 화면에서 올리고 커밋한 결과를 토스트 하나로. 1개를 그대로 올린 것처럼 목록만 봐도 알 수 있으면 null
  * (토스트 없음). 멈춘 경우의 제목 `멈췄습니다 — N/M개 올림` 은 e2e(10-polish)가 그대로 찾는다.
@@ -158,6 +163,8 @@ export function describeCommitFailure(
     ? raw.filter((path): path is string => typeof path === 'string' && !server.message.includes(path))
     : [];
   lines.push(...conflicts.slice(0, MAX_FAILURES_SHOWN));
+  // 커밋하지 못한 내용은 기기에 기억해 뒀다(lib/upload-sessions) — 처음부터 다시 보내야 하는 줄 알지 않게.
+  if (target === 'commit' && isConnectionLoss(server.status)) lines.push(RECOMMIT_HINT);
   if (conflicts.length > MAX_FAILURES_SHOWN) lines.push(`외 ${conflicts.length - MAX_FAILURES_SHOWN}건 더`);
   return { tone: 'error', title, message: lines.filter(Boolean).join('\n') || undefined };
 }

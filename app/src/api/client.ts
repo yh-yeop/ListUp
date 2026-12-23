@@ -244,6 +244,9 @@ interface RequestOptions {
 /** 서버 응답을 기다리는 최대 시간. 파일 업로드(FormData)에는 적용하지 않는다. */
 const REQUEST_TIMEOUT_MS = 30_000;
 
+/** 여러 파일 커밋을 기다리는 시간. */
+const COMMIT_TIMEOUT_MS = 2 * 60_000;
+
 /** 제안 목록을 한 번에 받는 수. 변경 이력(서버 기본 30)과 같게. */
 const PROPOSAL_PAGE_SIZE = 30;
 
@@ -737,6 +740,8 @@ export const api = {
   ) =>
     request<CommitResult>(`/api/repos/${repoId}/files/commit`, {
       method: 'POST',
+      // 파일 수천 개짜리 커밋은 느린 서버에서 30초를 넘긴다 — 다 올린 것을 시간 초과로 버리지 않게.
+      timeoutMs: COMMIT_TIMEOUT_MS,
       body: { changes, ...(message ? { message: fitMessage(message, MAX_COMMIT_MESSAGE_LENGTH) } : {}) },
     }),
 
