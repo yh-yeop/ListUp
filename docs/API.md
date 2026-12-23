@@ -21,16 +21,22 @@ Authorization: Bearer <token>
 
 | code | HTTP | 언제 |
 | --- | --- | --- |
-| `bad_request` | 400 | 입력이 잘못됨 |
-| `unauthorized` | 401 | 토큰 없음/만료 |
+| `bad_request` | 400 | 입력이 잘못됨. 본문 형식이 맞지 않으면 code 는 같고 HTTP 만 다릅니다 — multipart 자리에 다른 형식이면 `406`, 받지 않는 `Content-Type` 이면 `415` |
+| `unauthorized` | 401 | 토큰 없음/만료, `/auth/login` 의 아이디·비밀번호 틀림 |
 | `forbidden` | 403 | 멤버지만 권한이 모자람 |
 | `not_found` | 404 | 없거나, **멤버가 아니라 숨긴 경우** |
 | `conflict` | 409 | 병합 충돌, 초대 소진, 중복 가입, 파일/폴더 이름 충돌, 나눠 올리기 위치 어긋남 등 |
-| `payload_too_large` | 413 | 파일 하나 크기·저장소 총량·하루 업로드 한도 초과 |
-| `too_many_requests` | 429 | 로그인·재설정 코드 실패가 잦음. `details.retryAfterSeconds` 뒤에 다시 |
-| `internal` | 500 | 서버 오류. `requestId`(무작위 10자 16진수, 서버 로그의 `reqId`)가 함께 오므로 로그와 대조할 수 있습니다. 요청 헤더로 보낸 id 는 쓰지 않습니다 |
+| `payload_too_large` | 413 | 파일 하나 크기·저장소 총량·하루 업로드 한도 초과, JSON 본문 1MB(`files/commit` 은 약 9MB)·조각 16MB 초과 |
+| `too_many_requests` | 429 | 로그인·재설정 코드·기기 연결 코드·초대 코드 실패가 잦음. `details.retryAfterSeconds` 뒤에 다시 |
+| `internal` | 500 | 서버 오류. `requestId`(무작위 10자 16진수, 서버 로그의 `reqId`)가 `error` 와 나란히(본문 맨 바깥에) 오므로 로그와 대조할 수 있습니다. 요청 헤더로 보낸 id 는 쓰지 않습니다 |
 
 병합 충돌·경로 충돌일 때는 `details.conflicts` 에 문제가 된 경로 목록이 들어갑니다.
+
+## 응답 모양
+
+성공하면 `200`, 아래 표에 (201) 이라고 적은 것만 `201` 입니다(파일 내려받기의 `206`·`304` 는 *다운로드* 절). 값은 늘 이름을 붙여 감쌉니다 — 저장소 하나는 `{repo}`,
+목록은 `{repos}` 처럼. 표의 `→ {…}` 가 본문 맨 바깥이고, 안쪽 필드의 타입은 `shared/index.ts` 에 있습니다
+(`{repo}` 는 `RepoSummary`, `{proposal}` 은 `ProposalDetail`, `{upload}` 는 `UploadSession` …). 시각은 모두 ms 단위 숫자입니다.
 
 ---
 
@@ -82,9 +88,9 @@ Authorization: Bearer <token>
 | --- | --- | --- |
 | POST | `/auth/signup` | `{email, password, displayName}` → `{token, user}` (201). `email` 은 **로그인 아이디**(아래) |
 | POST | `/auth/login` | `{email, password}` → `{token, user}` |
-| GET | `/auth/me` | 현재 사용자 |
-| PATCH | `/auth/me` | `{displayName}` |
-| POST | `/auth/password` | `{currentPassword, newPassword}` |
+| GET | `/auth/me` | 현재 사용자 → `{user}` |
+| PATCH | `/auth/me` | `{displayName}` (80자까지) → `{user}` |
+| POST | `/auth/password` | `{currentPassword, newPassword}` → `{ok, token}` — 새 `token` 으로 갈아 끼운다(아래) |
 | POST | `/auth/reset` | `{email, code, newPassword}` → `{token, user, recoveryCodesLeft?}` — 로그인 없이. 복구 코드면 `email` 없이도(**수준 7**) |
 | GET | `/auth/recovery-codes` | 내 복구 코드 상태 `{remaining, total, createdAt}` — 원문은 주지 않는다. **수준 7** |
 | POST | `/auth/recovery-codes` | `{currentPassword}` → `{codes, createdAt}` (201). 새 묶음 10개, 이전 것은 모두 무효. **수준 7** |
@@ -115,7 +121,7 @@ Authorization: Bearer <token>
 - 정리: 앞뒤 공백 제거, 유니코드 NFC, 소문자 — `Hong` 과 `hong` 은 같은 아이디입니다. 이메일로 가입한 예전
   계정은 정리해도 같은 값이라 그대로 로그인됩니다.
 
-비밀번호는 8자 이상. 로그인 실패 메시지는 아이디 존재 여부와 무관하게 동일하고, 응답 시간도
+비밀번호는 8~200자. 이미 있는 아이디로 가입하면 `409`. 로그인 실패(`401`) 메시지는 아이디 존재 여부와 무관하게 동일하고, 응답 시간도
 같게 맞춥니다. `/auth/password` 에서 현재 비밀번호가 틀리면 `401` 이 아니라 **`400`** 입니다 —
 `401` 은 "토큰이 무효"라는 뜻이라 앱이 로그아웃해 버리기 때문입니다.
 
@@ -177,21 +183,21 @@ npm run reset-password -- --find 홍  # 아이디를 잊은 사람 — 이름·�
 
 | 메서드 | 경로 | 최소 권한 | 설명 |
 | --- | --- | --- | --- |
-| GET | `/repos` | — | 내가 참여 중인 저장소 목록 |
-| POST | `/repos` | — | `{name, description?}` → 만든 사람이 owner |
-| GET | `/repos/:repoId` | viewer | 요약(파일 수, 용량, 멤버 수, 열린 제안 수, 내 역할) |
-| PATCH | `/repos/:repoId` | owner | `{name?, description?}` |
-| DELETE | `/repos/:repoId` | owner | 저장소 삭제 |
-| GET | `/repos/:repoId/members` | viewer | 멤버 목록 (아이디는 owner 에게만 — 필드 이름 `email`) |
-| PATCH | `/repos/:repoId/members/:userId` | owner | `{role}` — `viewer` 또는 `editor` |
-| DELETE | `/repos/:repoId/members/:userId` | 본인 또는 owner | 내보내기/나가기. owner 는 나갈 수 없음 |
-| POST | `/repos/:repoId/transfer` | owner | `{userId}` — 넘긴 사람은 editor 로 남음 |
-| GET | `/repos/:repoId/history` | viewer | 스냅샷 목록. 응답 `{snapshots, next}` — `next` 가 있으면 `?before=&beforeId=` 로 이어서 요청 (`limit` 최대 100). 둘 중 하나만 주거나 `before` 가 정수가 아니면 400 |
-| GET | `/repos/:repoId/files/versions?path=` | viewer | 파일 하나를 바꾼 시점들, 최근 것부터. `{versions:[{snapshotId, createdAt, author, message, op, blobHash, size}], next}` — 커서는 history 와 같다(하나만 주면 400). 없는 경로면 빈 목록. **1.5.0+** |
+| GET | `/repos` | — | 내가 참여 중인 저장소 목록, 최근에 바뀐 것부터 → `{repos}` |
+| POST | `/repos` | — | `{name, description?}`(80자·500자까지) → `{repo}` (201). 만든 사람이 owner |
+| GET | `/repos/:repoId` | viewer | 요약(파일 수, 용량, 멤버 수, 열린 제안 수, 내 역할) → `{repo}` |
+| PATCH | `/repos/:repoId` | owner | `{name?, description?}` → `{repo}` |
+| DELETE | `/repos/:repoId` | owner | 저장소 삭제 → `{ok}` |
+| GET | `/repos/:repoId/members` | viewer | 멤버 목록 → `{members}` (아이디는 owner 에게만 — 필드 이름 `email`, 다른 사람에게는 `null`) |
+| PATCH | `/repos/:repoId/members/:userId` | owner | `{role}` — `viewer` 또는 `editor` → `{members}`(바뀐 뒤 전체 목록). 소유자의 역할은 못 바꾼다(`400`) |
+| DELETE | `/repos/:repoId/members/:userId` | 본인 또는 owner | 내보내기/나가기 → `{ok}`. owner 는 나갈 수 없음(`409`) |
+| POST | `/repos/:repoId/transfer` | owner | `{userId}` — 넘긴 사람은 editor 로 남음 → `{repo}` |
+| GET | `/repos/:repoId/history` | viewer | 스냅샷 목록. 응답 `{snapshots, next}` — `next` 가 있으면 `?before=&beforeId=` 로 이어서 요청 (`limit` 기본 30·최대 100). 둘 중 하나만 주거나 `before` 를 숫자로 읽을 수 없으면 400 |
+| GET | `/repos/:repoId/files/versions?path=&limit=` | viewer | 파일 하나를 바꾼 시점들, 최근 것부터. `{versions:[{snapshotId, createdAt, author, message, op, blobHash, size}], next}` — 커서와 `limit` 은 history 와 같다(하나만 주면 400). `op` 는 `added`·`updated`·`deleted` — 제안의 `op`(`add`·`update`·`delete`)와 다르다. 없는 경로면 빈 목록. **1.5.0+** |
 | GET | `/repos/:repoId/events?limit=&before=` | owner | 활동 기록(아래). **수준 5** |
 | GET | `/repos/:repoId/trash` | viewer | 휴지통 — 지워서 지금 없는 파일, 최근 것부터 500개. `{entries:[{path, name, snapshotId, beforeSnapshotId, message, deletedAt, deletedBy, blobHash, size, mimeType}]}`. 이름 바꾸기·옮기기, 다시 생긴 경로는 빠지고 같은 경로는 마지막 삭제만. **1.5.0+** |
 
-- 멤버를 내보내거나 viewer 로 강등하면 **그 사람이 만든 초대는 함께 회수**됩니다.
+- 멤버가 나가거나, 내보내거나 viewer 로 강등하면 **그 사람이 만든 초대는 함께 회수**됩니다.
 - 저장소 요약의 `personal: true` 는 **내 파일함**이라는 뜻입니다(아래, 수준 8). 보통 저장소에는 이 필드가 없습니다.
 
 ### 내 파일함과 메모 (`/inbox`, 수준 8)
@@ -238,15 +244,15 @@ npm run reset-password -- --find 홍  # 아이디를 잊은 사람 — 이름·�
 
 | 메서드 | 경로 | 최소 권한 | 설명 |
 | --- | --- | --- | --- |
-| GET | `/repos/:repoId/files?path=&snapshot=&recursive=` | viewer | 폴더 목록. `snapshot` 을 주면 과거 시점, `recursive=1` 이면 하위 폴더 파일까지 모두 `files` 에(`dirs` 는 비고 `recursive: true`) |
-| POST | `/repos/:repoId/files?path=` | editor | multipart 업로드 = 직접 커밋 |
-| POST | `/repos/:repoId/files/commit` | editor | `{changes:[{path, blobHash\|null, expect?}], message?}` — 여러 파일을 스냅샷 하나로. `blobHash` 는 이 저장소에 올렸거나 **이력에 있던** 내용이면 된다 — 되돌리기는 버전·휴지통의 `blobHash` 로 다시 올리지 않고 커밋한다(제안도 같다) |
-| DELETE | `/repos/:repoId/files?path=` | editor | 파일 또는 폴더 삭제 |
-| POST | `/repos/:repoId/files/move` | editor | `{from, to}` — 파일·폴더 이동/이름 변경 |
+| GET | `/repos/:repoId/files?path=&snapshot=&recursive=` | viewer | 폴더 목록 → `{tree: {path, snapshotId, dirs, files}}`. `snapshot` 을 주면 과거 시점, `recursive=1` 이면 하위 폴더 파일까지 모두 `tree.files` 에(`tree.dirs` 는 비고 `tree.recursive: true`). 없는 폴더는 `404` 가 아니라 빈 목록 |
+| POST | `/repos/:repoId/files?path=` | editor | multipart 업로드 = 직접 커밋 → `{file, snapshotId, unchanged}` (201, 아래). `path` 를 빼면 올린 파일 이름으로 |
+| POST | `/repos/:repoId/files/commit` | editor | `{changes:[{path, blobHash\|null, expect?}], message?}` — 여러 파일을 스냅샷 하나로 (201, 아래). `blobHash` 는 이 저장소에 올렸거나 **이력에 있던** 내용이면 된다 — 되돌리기는 버전·휴지통의 `blobHash` 로 다시 올리지 않고 커밋한다(제안도 같다) |
+| DELETE | `/repos/:repoId/files?path=` | editor | 파일 또는 폴더 삭제 → `{removed: [경로…], snapshotId}`. 없으면 `404` |
+| POST | `/repos/:repoId/files/move` | editor | `{from, to}` — 파일·폴더 이동/이름 변경 → `{moved: 개수, snapshotId}`. 옮길 자리에 파일이 있으면 `409`, 폴더를 자기 아래로 옮기면 `400`, 원본이 없으면 `404` |
 | GET | `/repos/:repoId/raw?path=&snapshot=&inline=1` | viewer | 파일 내려받기 (`Range` 지원) |
 | POST | `/repos/:repoId/download-link` | viewer | `{path, snapshot?, archive?}` → `{url, expiresAt}` — 로그인 헤더 없이 받는 짧은 링크 |
 | GET | `/dl?t=` | (링크) | 링크로 파일 또는 폴더 zip 받기 |
-| POST | `/repos/:repoId/blobs` | viewer | 제안용 파일 업로드 → `{blob: {hash, size, mimeType, name}}` |
+| POST | `/repos/:repoId/blobs` | viewer | 제안용 파일 업로드 → `{blob: {hash, size, mimeType, name}}` (201) |
 
 ### 경로 규칙
 
@@ -277,10 +283,11 @@ curl -X POST "http://localhost:4000/api/repos/$REPO/files?path=문서/계획.txt
 }
 ```
 
-내용이 기존과 완전히 같으면 새 스냅샷을 만들지 않고 `unchanged: true` 를 돌려줍니다.
+`file` 은 `{path, name, blobHash, size, mimeType, updatedAt}` 입니다. 내용이 기존과 완전히 같으면 새 스냅샷을 만들지 않고
+`unchanged: true` 를 돌려줍니다(이때도 `201`).
 
 - 한도(`LISTUP_MAX_UPLOAD_MB`)를 넘는 파일은 `413` 이고 **아무것도 커밋되지 않습니다.**
-- 저장소 총량이 `LISTUP_MAX_REPO_MB` 를 넘게 되면 `413` 입니다.
+- 저장소 총량이 `LISTUP_MAX_REPO_MB` 를 넘게 되면 `413` 입니다. 총량은 지금 있는 파일의 합이고 이력·휴지통은 세지 않습니다.
 - 업로드가 진행되는 동안 다른 커밋이 생겨도 그 커밋 위에 올라갑니다 (덮어쓰지 않음).
 
 ### 나눠 올리기 (큰 파일, 끊겨도 이어서)
@@ -289,14 +296,15 @@ curl -X POST "http://localhost:4000/api/repos/$REPO/files?path=문서/계획.txt
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| POST | `/repos/:repoId/uploads` | `{name, size}` → `{upload: {id, size, received, chunkSize}}` (201). 최소 viewer |
+| POST | `/repos/:repoId/uploads` | `{name, size}` → `{upload: {id, repoId, name, size, received, chunkSize}}` (201). 최소 viewer |
 | PUT | `/uploads/:uploadId?offset=N` | `Content-Type: application/octet-stream` 조각 → `{upload}` |
-| GET | `/uploads/:uploadId` | 어디까지 받았는지 (`received`) |
+| GET | `/uploads/:uploadId` | 어디까지 받았는지 (`received`) → `{upload}` |
 | POST | `/uploads/:uploadId/complete` | `{blob: {hash, size, mimeType, name}}` (201). 다 받기 전이거나 조각을 받는 중이면 `409` |
-| DELETE | `/uploads/:uploadId` | 취소 |
+| DELETE | `/uploads/:uploadId` | 취소 → `{ok}`. 조각을 받는 중이면 `409` |
 
 - `offset` 이 서버가 받은 길이와 다르면 `409` 에 `details.received` — 그 위치부터 다시 보내면 됩니다.
-  끊긴 조각은 받은 데까지만 남습니다.
+  받다가 끊긴 조각은 **통째로 버립니다** — `received` 는 그대로이므로 그 조각을 처음부터 다시 보냅니다.
+- 조각은 한 세션에 한 번에 하나씩입니다. 겹치면 `409`, 빈 조각은 `400`, 16MB 나 남은 크기를 넘으면 `413` 입니다.
 - 세션은 만든 사람만 쓰고, 그 저장소 멤버가 아니게 되면 `404` 입니다. 서버를 다시 켜도 이어지고,
   오래 멈춘 세션은 정리 작업(GC)이 지웁니다.
 - 크기 한도는 세션을 만들 때 `size` 로 먼저 봅니다. **편집 권한이 없는 사람**(제안용)은 하루 업로드
@@ -320,14 +328,15 @@ POST /api/repos/:repoId/files/commit
 { "changes": [ { "path": "사진/1.jpg", "blobHash": "a1b2…" }, { "path": "옛날.txt", "blobHash": null } ], "message": "폴더 올리기" }
 ```
 
-- 한 번에 반영하고 **스냅샷 하나**를 만듭니다. `blobHash: null` 은 삭제(없는 파일이면 `400`).
+- 한 번에 반영하고 **스냅샷 하나**를 만듭니다. `blobHash: null` 은 삭제(없는 파일이면 `400`). 필드를 아예 빼면 `400` 입니다.
+- `message` 는 200자까지. 없으면 서버가 "여러 파일 — 추가 3 · 삭제 1" 처럼 만듭니다.
 - 이 저장소에 올렸거나 이력에 있는 blob 만 담을 수 있습니다. 이름 충돌 `409`, 한도 `413`/`409`.
 - 본문 한도는 다른 JSON 요청(1MB)보다 큽니다(변경 5000개 × 긴 경로가 들어가는 크기, 약 9MB) — 폴더 지우기·되돌리기가 파일 수천 개를
   커밋 하나로 보냅니다. 옛 서버(1MB)에서 넘으면 `413` `payload_too_large` 이고, 앱의 폴더·파일 지우기는 그때 `DELETE` 로 지웁니다(되돌리기 없음).
 - `expect`(선택, apiLevel 7): 그 경로의 지금 내용이 이 해시일 때만, `null` 이면 그 경로에 파일이 없을 때만 반영합니다.
   하나라도 어긋나면 아무것도 반영하지 않고 `409` 에 `details.stale`(어긋난 경로). 앱의 여러 개 옮기기·지우기가 옛 목록으로
   만든 커밋이 그 사이 올라온 새 버전을 되돌리거나 옮길 자리의 파일을 덮어쓰지 않게 씁니다. 옛 서버는 이 필드를 무시합니다.
-- 응답 `{snapshotId, unchanged, added, updated, deleted}`. 바뀐 것이 없으면 `200` 에 `unchanged: true`.
+- 응답 `{snapshotId, unchanged, added, updated, deleted}`. 스냅샷을 만들었으면 `201`, 바뀐 것이 없으면 `200` 에 `unchanged: true`.
 
 ### 폴더 삭제
 
@@ -343,7 +352,7 @@ POST /api/repos/:repoId/files/commit
 캐시: 응답에 항상 `ETag: "<blobHash>"` 가 붙습니다. `snapshot` 없이 현재 파일을 받으면
 `Cache-Control: private, no-cache` 라 브라우저가 매번 `If-None-Match` 로 확인하고(내용이 같으면
 `304`), `snapshot` 을 지정하면 그 시점의 내용은 바뀌지 않으므로 `immutable` 로 오래 캐시합니다.
-제안 파일(`/proposals/:id/raw`)도 `immutable` 입니다.
+제안 파일(`/proposals/:id/raw`)도 `immutable` 입니다. 폴더 zip 에는 `ETag` 가 없고 `no-store` 입니다.
 
 **이어받기.** `Accept-Ranges: bytes` 이고 단일 구간 `Range` 를 주면 `206`, 범위를 벗어나면 `416` 입니다.
 `If-Range` 에 ETag 를 주면 그 사이 파일이 바뀐 경우 전체(`200`)를 줍니다.
@@ -357,13 +366,15 @@ POST /api/repos/:repoId/files/commit
   다시 확인하고, 비밀번호를 바꿔 토큰 세대가 오르면 쓸 수 없습니다. 만료·위조는 `404`.
 - `archive: true` 면 `path` 는 폴더(`""` 는 저장소 전체)이고 링크는 **zip** 을 흘려보냅니다. 압축하지 않고
   담으며(대부분 이미 압축된 파일이라), 크기를 미리 계산해 `Content-Length` 를 주고, 4GB 가 넘으면 ZIP64 입니다.
+  zip 은 `Range` 를 받지 않아 끊기면 처음부터 다시 받습니다. 폴더에 파일이 없으면 링크를 만들 때 `404` 입니다.
 
 
 ### 제안용 업로드 (`/blobs`)
 
 올린 파일은 **그 저장소에 올린 것으로 기록**되며, 제안에는 이 저장소에 올렸거나 이 저장소의
 이력에 있는 blob 만 담을 수 있습니다. 사용자별로 하루(`LISTUP_MAX_STAGING_MB_PER_DAY`)를 넘으면
-`413` 입니다.
+`413` 입니다. `/blobs` 는 편집자에게도 이 한도를 봅니다. 하루 합계에는 그 사람이 최근 24시간 동안 **어느 저장소에든**
+새로 올린 것이 모두 들어갑니다 — 편집자로 직접 올린 것과 내 파일함에 올린 것도.
 
 ---
 
@@ -371,17 +382,18 @@ POST /api/repos/:repoId/files/commit
 
 | 메서드 | 경로 | 최소 권한 | 설명 |
 | --- | --- | --- | --- |
-| POST | `/repos/:repoId/invites` | editor | `{role?, expiresInDays?, maxUses?}` |
-| GET | `/repos/:repoId/invites` | editor | 발급 목록 |
-| DELETE | `/invites/:inviteId` | 발급자 또는 owner | 회수 |
-| GET | `/invites/:code` | — (수준 5 부터 로그인 없이도) | 참여 전 미리보기 |
-| POST | `/invites/:code/join` | 로그인 | 참여 |
+| POST | `/repos/:repoId/invites` | editor | `{role?, expiresInDays?, maxUses?}` → `{invite}` (201) |
+| GET | `/repos/:repoId/invites` | editor | 발급 목록 → `{invites}` |
+| DELETE | `/invites/:inviteId` | 발급자(지금도 editor 이상) 또는 owner | 회수 → `{ok}` |
+| GET | `/invites/:code` | — (수준 5 부터 로그인 없이도) | 참여 전 미리보기 → `{invite}` |
+| POST | `/invites/:code/join` | 로그인 | 참여 → `{repo, alreadyMember}` |
 
 - `role` 은 `viewer`(기본) 또는 `editor`. **`owner` 는 줄 수 없습니다.**
 - 내 파일함(`personal`)에는 초대를 만들 수 없습니다(`400`).
 - 코드는 소문자·하이픈·공백을 섞어 보내도 됩니다 (`abcde-12345` → `ABCDE12345`).
-- 미리보기는 저장소 이름·소유자·멤버 수·파일 수와 `currentRole`(이미 멤버면 그 역할, 로그인하지 않았으면 `null`)을 줍니다.
+- 미리보기는 저장소 이름·설명·소유자·멤버 수·파일 수, 받을 역할(`role`)과 `currentRole`(이미 멤버면 그 역할, 로그인하지 않았으면 `null`)을 줍니다.
   수준 5 부터는 로그인하지 않아도 보여 줍니다 — 초대 링크를 연 사람이 어떤 저장소인지 보고 가입하게. 수준 4 이하 서버는 401.
+- 회수·만료·소진된 코드는 미리보기와 참여 모두 `409` 입니다. 이미 멤버인 사람에게는 그래도 보여 줍니다.
 - 없는 코드(404)를 미리보기·참여에 여러 번 넣은 IP 는 로그인 제한과 같은 한도(`LISTUP_LOGIN_*`)로 잠시 `429` 입니다.
 - 이미 멤버인 사람이 다시 참여를 호출하면 `alreadyMember: true` 를 돌려주고 **사용 횟수를
   소모하지 않습니다.**
@@ -395,15 +407,15 @@ POST /api/repos/:repoId/files/commit
 | 메서드 | 경로 | 최소 권한 | 설명 |
 | --- | --- | --- | --- |
 | GET | `/repos/:repoId/proposals?status=&limit=&before=` | viewer | 목록, 번호 큰 것부터 (아래) |
-| POST | `/repos/:repoId/proposals` | **viewer** | 제안 만들기 |
+| POST | `/repos/:repoId/proposals` | **viewer** | 제안 만들기 → `{proposal}` (201) |
 | GET | `/proposals/mine?limit=` | — | 내가 올린 제안, 저장소를 가로질러(아래). **수준 5** |
-| GET | `/proposals/:proposalId` | viewer | 상세 + 충돌 여부. 작성자가 열면 "새 소식"이 풀린다 |
-| PATCH | `/proposals/:proposalId` | 작성자 | `{title?, description?}` — `open` 상태에서만 |
-| GET | `/proposals/:proposalId/raw?path=` | viewer | 제안에 담긴 파일 내려받기 |
-| POST | `/proposals/:proposalId/comments` | viewer | `{body}` |
-| POST | `/proposals/:proposalId/merge` | **editor** | 저장소에 반영 |
-| POST | `/proposals/:proposalId/close` | 작성자 또는 editor | 닫기. `{reason?}` 을 주면 같은 사람의 의견으로 남는다(2000자, **수준 5**) |
-| POST | `/proposals/:proposalId/reopen` | 작성자 또는 editor | 다시 열기 |
+| GET | `/proposals/:proposalId` | viewer | 상세 + 충돌 여부 → `{proposal}`. 작성자가 열면 "새 소식"이 풀린다 |
+| PATCH | `/proposals/:proposalId` | 작성자 | `{title?, description?}` → `{proposal}`. `open` 상태에서만(아니면 `409`) |
+| GET | `/proposals/:proposalId/raw?path=&inline=1` | viewer | 제안에 담긴 파일 내려받기 (`Range` 지원) |
+| POST | `/proposals/:proposalId/comments` | viewer | `{body}` → `{comments}` (201) — 새 의견 하나가 아니라 전체 목록 |
+| POST | `/proposals/:proposalId/merge` | **editor** | 저장소에 반영 → `{proposal, snapshotId}` |
+| POST | `/proposals/:proposalId/close` | 작성자 또는 editor | 닫기 → `{proposal}`. `{reason?}` 을 주면 같은 사람의 의견으로 남는다(2000자, **수준 5**). 이미 닫힌 제안이면 그대로 돌려주고(이유는 남기지 않음), 반영된 제안이면 `409` |
+| POST | `/proposals/:proposalId/reopen` | 작성자 또는 editor | 다시 열기 → `{proposal}`. 닫힌 제안만(아니면 `409`) |
 
 ### 제안 목록
 
@@ -414,7 +426,7 @@ POST /api/repos/:repoId/files/commit
   사이에 새 제안이 생겨도 페이지가 밀리지 않습니다.
 - **`limit` 이 없으면 전부**와 `next: null` — 1.7 까지의 앱이 이렇게 부릅니다. 1.8 앱은 `limit=30` 으로 부르고,
   `apiLevel` 3 이하 서버는 `limit` 을 무시하고 전부 주며 `next` 가 없습니다(앱은 없음을 `null` 로 봅니다).
-- `before` 가 숫자가 아니면 400.
+- `before` 가 숫자가 아니거나 `status` 가 셋 중 하나가 아니면 400.
 
 ### 내 제안 (`/proposals/mine`)
 
@@ -439,27 +451,34 @@ POST /api/repos/:repoId/proposals
 }
 ```
 
-- `blobHash` 는 `POST /repos/:repoId/blobs` 로 먼저 올려 받은 값입니다.
-- `blobHash: null` 은 삭제 제안입니다.
+- `blobHash` 는 먼저 올려 받은 값입니다 — 나눠 올리기의 complete 나 `POST /repos/:repoId/blobs`. 이 저장소 이력에 있던 내용이면
+  다시 올리지 않아도 됩니다.
+- `title` 은 120자, `description` 은 2000자까지입니다.
+- `blobHash: null` 은 삭제 제안입니다. **필드를 빼도 삭제로 봅니다**(`files/commit` 은 `400`).
 - **`op`(추가/수정/삭제)는 보내지 않습니다.** 서버가 현재 저장소 상태를 보고 판정합니다.
 - 거부되는 경우: 없는 파일 삭제, 내용이 기존과 동일, 같은 경로 중복, 올리지 않은 blob 참조,
-  **다른 저장소에 올린 blob 참조**(400), 파일/폴더 이름 충돌(409), 저장소 총량·파일 수 한도(413/409).
+  **다른 저장소에 올린 blob 참조**, 제안 안에서 파일·폴더 이름이 겹침(여기까지 400), 저장소에 있는 것과 이름 충돌(409), 저장소 총량·파일 수 한도(413/409).
 
 ### 상세 응답에서 볼 것
 
 ```json
 {
-  "status": "open",
-  "mergeable": false,
-  "conflicts": ["문서/회의록.md"],
-  "changes": [
-    { "path": "…", "op": "update", "size": 2048, "baseBlobHash": "…", "baseSize": 1990 }
-  ]
+  "proposal": {
+    "status": "open",
+    "mergeable": false,
+    "conflicts": ["문서/회의록.md"],
+    "baseSnapshotId": "snap_...",
+    "changes": [
+      { "path": "…", "op": "update", "blobHash": "…", "size": 2048, "mimeType": "…", "baseBlobHash": "…", "baseSize": 1990 }
+    ],
+    "comments": []
+  }
 }
 ```
 
 `baseBlobHash`/`baseSize` 는 제안 당시의 원본이므로, 리뷰 화면에서 "현재본"과 "제안본"을
-나란히 내려받아 비교할 수 있습니다.
+나란히 내려받아 비교할 수 있습니다. 해시로 바로 받는 경로는 없습니다 — 원본은 `GET /repos/:repoId/raw?path=…&snapshot=<baseSnapshotId>`,
+제안본은 `GET /proposals/:proposalId/raw?path=…` 입니다.
 
 ### 병합
 
@@ -490,7 +509,13 @@ POST /api/proposals/:proposalId/merge
 | 사용자별 하루 제안용 업로드 | 1GB (`LISTUP_MAX_STAGING_MB_PER_DAY`) |
 | 저장소당 파일 수 | 5,000 |
 | 한 제안의 변경 수 | 200 |
-| 경로 길이 / 깊이 | 512자 / 24단계 |
+| 경로 길이 / 깊이 | 512자 / 24단계, 이름 하나는 255자 |
+| 이름 (사용자·저장소) / 저장소 설명 | 80자 / 500자 |
+| 제안 제목 / 설명 | 120자 / 2,000자 |
+| 커밋 설명 (`message`) | 200자 |
+| 비밀번호 | 8~200자 |
+| JSON 본문 | 1MB (`files/commit` 은 약 9MB) |
 | 초대 만료 | 최대 365일 |
 | 초대 사용 횟수 | 최대 10,000 |
 | 댓글 길이 | 2,000자 |
+| 메모 | 4,000자, 한 사람에 200개 |
