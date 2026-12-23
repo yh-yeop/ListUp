@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { setBottomCover } from '../lib/bottom-cover';
 import { useTransfers } from '../lib/transfer-store';
 import { radius, spacing } from '../theme';
 import { TransferProgress } from './TransferProgress';
@@ -24,6 +25,9 @@ export function TransferHost({ children }: { children?: ReactNode }) {
   const [cardHeight, setCardHeight] = useState(0);
   const job = jobs.length > 0 ? jobs[jobs.length - 1] : null;
   const lift = job && cardHeight > 0 ? cardHeight + spacing.sm : 0;
+
+  // 카드에 가려지는 만큼 화면이 아래를 비우게 알린다(Screen). 카드가 사라지면 0.
+  useEffect(() => setBottomCover(lift), [lift]);
 
   return (
     <>

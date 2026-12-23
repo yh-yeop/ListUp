@@ -15,6 +15,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useBottomCover } from '../lib/bottom-cover';
 import { isConnectionProblem } from '../lib/connection-error';
 import { CONTENT_MAX_WIDTH, TOUCH_MIN, fontSize, radius, spacing, useTheme } from '../theme';
 
@@ -34,12 +35,14 @@ export function Screen({
   padded?: boolean;
 }) {
   const { colors } = useTheme();
+  const cover = useBottomCover();
 
   return (
     <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.scrollContent}
+        // 떠 있는 전송 카드 뒤에 맨 아래 버튼이 갇히지 않게 그 높이만큼 더 내려갈 수 있게 한다.
+        contentContainerStyle={[styles.scrollContent, cover > 0 && { paddingBottom: cover }]}
         refreshControl={refreshControl}
         keyboardShouldPersistTaps="handled"
       >

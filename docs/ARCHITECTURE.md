@@ -263,6 +263,7 @@ app/
    ├─ lib/apk-update.ts       안드로이드 앱 안 업데이트 — 새 APK 를 받아 시스템 설치 화면 띄우기
    ├─ lib/restore.ts          되돌리기 — 이력의 내용(blobHash)으로 편집자는 커밋, 열람자는 제안
    ├─ lib/search.ts           저장소 안 파일 이름 검색(낱말 모두 포함, 대소문자·NFC 무시, 파일 이름 일치 먼저), 저장소 찾기 다시 내보내기
+   ├─ lib/bottom-cover.ts     진행 중인 전송 카드가 가리는 높이 — TransferHost 가 적고 Screen 이 그만큼 아래를 비움
    ├─ lib/toast.ts            화면 밖에 두는 토스트 상태(notify 가 넣고 ToastHost 가 그림)
    ├─ lib/file-sort.ts        파일 목록 정렬 기준을 기기에 기억(AsyncStorage listup.fileSort) — 순수 정렬은 pure/file-sort
    ├─ lib/invite-prefs.ts     초대 만들기에서 마지막으로 만든 권한 · 기간 · 횟수를 기기에 기억(AsyncStorage listup.invitePrefs, 서버 · 저장소 공통) — 읽기 전에는 만들기를 잠금
