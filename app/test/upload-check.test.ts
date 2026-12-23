@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkUploadPlan, describeUploadCheck, formatCount, type UploadPlanInput } from '../src/lib/pure/upload-check';
+import {
+  checkUploadPlan,
+  describeSkippedNames,
+  describeUploadCheck,
+  formatCount,
+  splitByName,
+  type UploadPlanInput,
+} from '../src/lib/pure/upload-check';
 
 /** 기존 파일(경로 → 크기)로 입력을 만든다. fileCount·totalSize 는 기존 목록에서. */
 function plan(existing: Record<string, number> | null, items: [string, number][], over: Partial<UploadPlanInput> = {}) {
@@ -138,5 +145,46 @@ describe('describeUploadCheck', () => {
     assert.equal(formatCount(5000), '5,000');
     assert.equal(formatCount(999), '999');
     assert.equal(formatCount(1234567), '1,234,567');
+  });
+});
+
+describe('이름 때문에 빠지는 파일', () => {
+  it('쓸 수 없는 이름만 빼고 나머지는 올린다 — 셈에도 넣지 않는다', () => {
+    const check = plan({}, [['a/ok.txt', 1], ['a/숨은\u200b글자.txt', 50], ['a/../b.txt', 50]], { maxRepoBytes: 10, maxFiles: 1 });
+    assert.deepEqual(check.invalid, ['a/숨은\u200b글자.txt', 'a/../b.txt']);
+    assert.equal(check.tooBig, null);
+    assert.equal(check.tooMany, null);
+    assert.equal(describeUploadCheck(check), null, '막을 일이 아니다');
+  });
+
+  it('고친 경로가 같으면 앞의 것을 남긴다 (NFD·공백·역슬래시)', () => {
+    const nfd = '사진/가.jpg'.normalize('NFD');
+    const { usable, duplicates } = splitByName(
+      [
+        { path: nfd, id: 1 },
+        { path: '사진/ 가.jpg', id: 2 },
+        { path: '사진\\가.jpg', id: 3 },
+      ],
+      9,
+    );
+    assert.deepEqual(usable, [{ path: '사진/가.jpg', id: 1 }]);
+    assert.deepEqual(duplicates, ['사진/가.jpg', '사진/가.jpg']);
+    assert.deepEqual(plan({}, [[nfd, 1], ['사진/가.jpg', 9]], { maxRepoBytes: 5 }).tooBig, null, '앞의 것의 크기로 센다');
+  });
+
+  it('이어 붙인 이모지는 수준 9 부터 — 모르면 서버가 판정하게 둔다', () => {
+    const items = [{ path: '👨‍👩‍👧 가족.jpg' }];
+    assert.deepEqual(splitByName(items, 8).invalid, ['👨‍👩‍👧 가족.jpg']);
+    assert.deepEqual(splitByName(items, 9).invalid, []);
+    assert.deepEqual(splitByName(items, null).invalid, []);
+    assert.deepEqual(plan({}, [['👨‍👩‍👧.jpg', 1]], { apiLevel: 8 }).invalid, ['👨‍👩‍👧.jpg']);
+  });
+
+  it('뺀 파일을 이유별로 셋까지 적는다', () => {
+    assert.deepEqual(describeSkippedNames({ invalid: [], duplicates: [] }), []);
+    assert.deepEqual(describeSkippedNames({ invalid: ['a', 'b', 'c', 'd'], duplicates: ['e'] }), [
+      '쓸 수 없는 이름이라 4개는 뺍니다: a, b, c 외 1개',
+      '같은 이름이 또 있어 1개는 뺍니다: e',
+    ]);
   });
 });

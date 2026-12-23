@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, Switch, Text, View } from 'react-native';
-import { MAX_FILES_PER_REPO, formatBytes, hasRole, normalizePath, type RepoSummary } from '@listup/shared';
+import { MAX_FILES_PER_REPO, formatBytes, hasRole, type RepoSummary } from '@listup/shared';
 import {
   Badge,
   Body,
@@ -25,7 +25,7 @@ import { confirmAction, notify, notifyError, notifySuccess } from '../../../src/
 import { compareFolder, listRepoFolder, type RepoFile } from '../../../src/lib/folder-compare';
 import { localFolderSupported, pickLocalFolder, type LocalEntry, type LocalFolder } from '../../../src/lib/local-folder';
 import { OFFLINE_HINT, describeCommitFailure } from '../../../src/lib/pure/transfer-report';
-import { checkUploadPlan, describeUploadCheck } from '../../../src/lib/pure/upload-check';
+import { checkUploadPlan, describeSkippedNames, describeUploadCheck, splitByName } from '../../../src/lib/pure/upload-check';
 import { CommitFailed, committingProgress, isAbandoned, uploadAndCommit, uploadMany } from '../../../src/lib/transfer';
 import { TransferBusy, runTransfer, useTransferBusy } from '../../../src/lib/transfer-store';
 import { fontSize, monoFont, spacing, useTheme } from '../../../src/theme';
@@ -196,14 +196,19 @@ export default function CompareScreen() {
   }
 
   async function upload(entries: LocalEntry[]) {
-    const { maxUploadBytes: maxBytes, maxRepoBytes } = await getServerLimits();
-    const items = entries
-      .filter((entry) => entry.size <= maxBytes)
-      .map((entry) => ({ entry, path: normalizePath(basePath ? `${basePath}/${entry.relativePath}` : entry.relativePath) }));
-    const valid = items.filter((item): item is { entry: LocalEntry; path: string } => item.path !== null);
-    const skipped = entries.length - valid.length;
+    const { maxUploadBytes: maxBytes, maxRepoBytes, apiLevel } = await getServerLimits();
+    const fitting = entries.filter((entry) => entry.size <= maxBytes);
+    const { usable: valid, ...skipped } = splitByName(
+      fitting.map((entry) => ({ entry, path: basePath ? `${basePath}/${entry.relativePath}` : entry.relativePath })),
+      apiLevel,
+    );
+    const tooLarge = entries.length - fitting.length;
+    const skippedLines = [
+      ...(tooLarge > 0 ? [`${tooLarge}개는 크기 한도(${formatBytes(maxBytes)})를 넘어 뺍니다.`] : []),
+      ...describeSkippedNames(skipped),
+    ];
     if (valid.length === 0) {
-      notifyError('올릴 수 있는 파일이 없습니다.', `한 파일 ${formatBytes(maxBytes)} 를 넘거나 쓸 수 없는 이름입니다.`);
+      notifyError('올릴 수 있는 파일이 없습니다.', skippedLines.join('\n'));
       return;
     }
     // 올리기 전 검사(lib/pure/upload-check.ts) — 이름 겹침·파일 수·용량은 커밋·제안에서야 막혀 다 올린 바이트가
@@ -230,7 +235,7 @@ export default function CompareScreen() {
       title: isEditor ? `${valid.length}개를 올릴까요?` : `${valid.length}개를 변경 제안으로 올릴까요?`,
       message:
         `${formatBytes(totalBytes)} · ${where} 아래에 내 폴더와 같은 폴더 구조로.` +
-        (skipped > 0 ? `\n${skipped}개는 크기 한도(${formatBytes(maxBytes)})를 넘거나 쓸 수 없는 이름이라 뺍니다.` : '') +
+        skippedLines.map((line) => `\n${line}`).join('') +
         (isEditor ? '' : '\n열람 권한이라 저장소는 그대로이고, 편집자가 제안을 확인한 뒤 반영합니다.'),
       confirmLabel: '올리기',
     });

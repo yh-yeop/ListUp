@@ -55,7 +55,13 @@ import { advanceSeen, recordOwnUploads } from '../../../src/lib/pure/inbox-seen'
 import { localFolderSupported } from '../../../src/lib/local-folder';
 import { MAX_FAILURES_SHOWN, describeCommitFailure, describeUploadOutcome } from '../../../src/lib/pure/transfer-report';
 import { canUndoByCommit, describeStale, invertChanges, planBulkMove, type ExpectedChange } from '../../../src/lib/pure/bulk-move';
-import { TRUNCATED_NOTE, checkUploadPlan, describeUploadCheck } from '../../../src/lib/pure/upload-check';
+import {
+  TRUNCATED_NOTE,
+  checkUploadPlan,
+  describeSkippedNames,
+  describeUploadCheck,
+  splitByName,
+} from '../../../src/lib/pure/upload-check';
 import {
   CommitFailed,
   isAbandoned,
@@ -629,11 +635,17 @@ export default function RepoFilesScreen() {
       const accepted = withinLimit(sources, limits.maxUploadBytes);
       if (accepted.length === 0) return;
 
-      // 이미 올라가 있는 그대로인 파일은 건너뛴다.
-      const { changed, unchanged } = splitUnchanged(
+      // 서버가 받지 않는 이름·겹친 이름은 하나만 섞여도 커밋 전체가 막힌다 — 그것만 빼고 나머지는 올린다.
+      const { usable, ...skipped } = splitByName(
         accepted.map((source) => ({ source, path: path ? `${path}/${source.name}` : source.name })),
-        remoteFilesOf(tree?.files ?? []),
+        limits.apiLevel,
       );
+      const skippedLines = describeSkippedNames(skipped);
+      if (skippedLines.length > 0) notifyError('이름 때문에 올리지 않는 파일이 있습니다.', skippedLines.join('\n'));
+      if (usable.length === 0) return;
+
+      // 이미 올라가 있는 그대로인 파일은 건너뛴다.
+      const { changed, unchanged } = splitUnchanged(usable, remoteFilesOf(tree?.files ?? []));
       if (changed.length === 0) {
         notify('모두 이미 올라가 있습니다.', '같은 크기의 같은 파일이 저장소에 있어 건너뛰었습니다.');
         return;
@@ -683,10 +695,18 @@ export default function RepoFilesScreen() {
       if (accepted.length === 0) return;
 
       const folderName = (accepted[0].relativePath ?? accepted[0].name).split('/')[0];
-      const items = accepted.map((source) => {
-        const inner = source.relativePath ?? source.name;
-        return { source, path: path ? `${path}/${inner}` : inner };
-      });
+      const { usable: items, ...skipped } = splitByName(
+        accepted.map((source) => {
+          const inner = source.relativePath ?? source.name;
+          return { source, path: path ? `${path}/${inner}` : inner };
+        }),
+        limits.apiLevel,
+      );
+      const skippedLines = describeSkippedNames(skipped);
+      if (items.length === 0) {
+        notifyError('올릴 수 있는 파일이 없습니다.', skippedLines.join('\n'));
+        return;
+      }
       // 멈췄다가 같은 폴더를 다시 올리면, 이미 올라간 그대로인 파일은 다시 보내지 않는다.
       // 전체 목록을 받았으면 그것으로(경로가 저장소 전체 기준이라 그대로 견준다), 아니면 그 폴더만 따로 훑는다.
       let remote: RemoteFiles = new Map();
@@ -697,7 +717,10 @@ export default function RepoFilesScreen() {
       }
       const { changed, unchanged } = splitUnchanged(items, remote);
       if (changed.length === 0) {
-        notify(`'${folderName}' 은(는) 모두 이미 올라가 있습니다.`, `파일 ${unchanged.length}개가 저장소에 그대로 있습니다.`);
+        notify(
+          `'${folderName}' 은(는) 모두 이미 올라가 있습니다.`,
+          [`파일 ${unchanged.length}개가 저장소에 그대로 있습니다.`, ...skippedLines].join('\n'),
+        );
         return;
       }
       if (!passesUploadCheck(changed, whole, limits.maxRepoBytes)) return;
@@ -709,6 +732,7 @@ export default function RepoFilesScreen() {
           `파일 ${changed.length}개 · ${formatBytes(totalBytes)}\n` +
           (truncated ? `${TRUNCATED_NOTE}\n` : '') +
           (unchanged.length > 0 ? `이미 올라가 있는 ${unchanged.length}개는 건너뜁니다.\n` : '') +
+          skippedLines.map((line) => `${line}\n`).join('') +
           `${path ? `'${path}' 아래에` : '저장소 맨 위에'} 폴더 구조 그대로 올립니다. 같은 경로의 파일은 새 내용으로 바뀌고, 이전 버전은 변경 이력에 남습니다.`,
         confirmLabel: '올리기',
       });

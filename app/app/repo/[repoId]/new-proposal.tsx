@@ -20,11 +20,12 @@ import {
   Subtitle,
   Title,
 } from '../../../src/components/ui';
-import { ApiError, api, getMaxUploadBytes } from '../../../src/api/client';
+import { ApiError, api, getMaxUploadBytes, getServerLimits } from '../../../src/api/client';
 import { confirmAction, notify, notifyError } from '../../../src/lib/dialogs';
 import { pickFiles } from '../../../src/lib/files';
 import { duplicateKeys, isPathStaged, mergeStaged, type StagedChange } from '../../../src/lib/pure/staged-changes';
 import { OFFLINE_HINT } from '../../../src/lib/pure/transfer-report';
+import { canonicalPath, usablePath } from '../../../src/lib/pure/upload-check';
 import { isAbandoned, uploadMany } from '../../../src/lib/transfer';
 import { TransferBusy, runTransfer, useTransferRunning, type TransferHandle } from '../../../src/lib/transfer-store';
 import { useAsync } from '../../../src/lib/useAsync';
@@ -134,7 +135,8 @@ export default function NewProposalScreen() {
                 repoId,
                 accepted.map((source) => ({
                   source,
-                  path: targetFolder ? `${targetFolder}/${source.name}` : source.name,
+                  // 서버가 쓰는 모양으로. 쓸 수 없는 이름은 그대로 담아 경로 칸에서 고치게 한다(제출 때 막는다).
+                  path: canonicalPath(targetFolder ? `${targetFolder}/${source.name}` : source.name),
                 })),
                 report,
                 signal,
@@ -250,6 +252,13 @@ export default function NewProposalScreen() {
     submittingRef.current = true;
     setSubmitting(true);
     try {
+      // 옛 서버가 받지 않는 이름이면 어느 줄인지 알린다 — 서버의 400 은 경로를 말해 주지 않는다.
+      const { apiLevel } = await getServerLimits();
+      const refused = staged.find((change) => usablePath(change.path, apiLevel) === null);
+      if (refused) {
+        setError(`이 서버는 이어 붙인 이모지가 든 이름을 받지 않습니다. 경로를 고쳐 주세요: ${refused.path}`);
+        return;
+      }
       const { proposal } = await api.createProposal(repoId, {
         title: title.trim(),
         description: description.trim() || undefined,
