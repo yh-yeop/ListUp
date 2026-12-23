@@ -72,6 +72,7 @@ import {
 } from '../../../src/lib/pure/upload-check';
 import {
   CommitFailed,
+  SAME_SIZE_HINT,
   isAbandoned,
   knownHashes,
   overwritesOf,
@@ -634,8 +635,8 @@ export default function RepoFilesScreen() {
     await startFileUpload(picked.sources, picked.unreadable);
   }
 
-  /** 고르거나 놓은 낱개 파일을 지금 폴더에 — 「파일 올리기」와 끌어다 놓기 · 붙여넣기가 같이 쓴다. */
-  async function startFileUpload(sources: UploadSource[], unreadable: string[] = []) {
+  /** 고르거나 놓은 낱개 파일을 지금 폴더에 — 「파일 올리기」와 끌어다 놓기 · 붙여넣기가 같이 쓴다. always 는 「그래도 올리기」. */
+  async function startFileUpload(sources: UploadSource[], unreadable: string[] = [], always = false) {
     if (unreadable.length > 0) notifyError(describeSkippedNames({ invalid: [], duplicates: [], unreadable }).join('\n'));
     if (sources.length === 0) return;
     setPreparing(true);
@@ -658,9 +659,12 @@ export default function RepoFilesScreen() {
       // 방금 받은 목록으로 본다. 못 받았으면 화면의 것으로.
       const listed = whole ?? tree?.files ?? [];
       const known = knownHashes(listed);
-      const { changed, unchanged } = splitUnchanged(usable, remoteFilesOf(listed));
+      const { changed, unchanged } = splitUnchanged(usable, remoteFilesOf(listed), { always });
       if (changed.length === 0) {
-        notify('모두 이미 올라가 있습니다.', '같은 크기의 같은 파일이 저장소에 있어 건너뛰었습니다.');
+        notifyWithAction('모두 이미 올라가 있습니다.', SAME_SIZE_HINT, {
+          label: '그래도 올리기',
+          onPress: () => void startFileUpload(sources, [], true),
+        });
         return;
       }
       if (!passesUploadCheck(changed, whole, limits.maxRepoBytes)) return;
@@ -697,7 +701,7 @@ export default function RepoFilesScreen() {
   }
 
   /** 고르거나 놓은 폴더 하나를 구조 그대로 지금 폴더 아래에 — 「폴더 올리기」와 끌어다 놓기가 같이 쓴다. */
-  async function startFolderUpload(picked: PickedFolder) {
+  async function startFolderUpload(picked: PickedFolder, always = false) {
     const { sources, truncated, unreadable } = picked;
     if (sources.length === 0) {
       if (unreadable?.length) {
@@ -735,11 +739,12 @@ export default function RepoFilesScreen() {
       } catch {
         // 못 받으면 전부 올린다 — 서버가 내용이 같은 파일은 반영하지 않는다.
       }
-      const { changed, unchanged } = splitUnchanged(items, remote);
+      const { changed, unchanged } = splitUnchanged(items, remote, { always });
       if (changed.length === 0) {
-        notify(
+        notifyWithAction(
           `'${folderName}' 은(는) 모두 이미 올라가 있습니다.`,
-          [`파일 ${unchanged.length}개가 저장소에 그대로 있습니다.`, ...skippedLines].join('\n'),
+          [`파일 ${unchanged.length}개가 저장소에 그대로 있습니다. ${SAME_SIZE_HINT}`, ...skippedLines].join('\n'),
+          { label: '그래도 올리기', onPress: () => void startFolderUpload(picked, true) },
         );
         return;
       }

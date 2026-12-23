@@ -18,7 +18,7 @@ import type { TransferPhase } from './pure/transfer-report';
 import { runUploadQueue, type UploadFailureKind } from './pure/upload-queue';
 import { sessionKey } from './pure/upload-sessions';
 
-export { knownHashes, overwritesOf, remoteFilesOf, splitUnchanged, type RemoteFiles, type UploadItem } from './pure/transfer-plan';
+export { SAME_SIZE_HINT, knownHashes, overwritesOf, remoteFilesOf, splitUnchanged, type RemoteFiles, type UploadItem } from './pure/transfer-plan';
 
 /**
  * 파일 올리기 — 나눠 올리기 세션으로 조각씩 보낸다(서버 routes/uploads.ts).

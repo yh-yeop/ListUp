@@ -206,3 +206,11 @@ describe('describeUploadOutcome — 다른 사람이 바꿔 뺀 파일', () => {
     assert.match(notice?.message ?? '', /\n다른 사람이 바꾼 1개는/);
   });
 });
+
+describe('describeUploadOutcome — 하나를 올렸는데 바뀐 것이 없을 때', () => {
+  it('말없이 끝나지 않는다', () => {
+    const one = { total: 1, uploaded: 1, failures: [], cancelled: false };
+    assert.equal(describeUploadOutcome({ ...one, commit: { added: 0, updated: 0 } })?.title, '바뀐 파일이 없습니다.');
+    assert.equal(describeUploadOutcome({ ...one, commit: { added: 0, updated: 1 } }), null);
+  });
+});

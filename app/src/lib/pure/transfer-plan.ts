@@ -24,11 +24,16 @@ export function remoteFilesOf(files: { path: string; size: number; updatedAt: nu
  * 같은 경로에 크기가 같고, 기기의 파일이 저장소에 올라간 때 뒤로 고쳐지지 않았으면 같은 파일로 본다.
  * 크기만 보면 태그만 고친 mp3 처럼 크기가 그대로인 수정을 놓치므로 고친 시각도 본다.
  * 고친 시각을 모르는 파일은 늘 올린다(서버가 내용이 같으면 반영하지 않는다).
+ *
+ * 크기가 같은 **옛 사본**으로 되돌리려는 것도 이 판정으로는 "이미 있는 파일"이라 올릴 길이 없었다 — 사용자가 「그래도
+ * 올리기」를 고르면 always 로 가르지 않고 모두 올린다. 정말 같으면 서버가 반영하지 않는다.
  */
 export function splitUnchanged(
   items: UploadItem[],
   remote: RemoteFiles,
+  { always = false }: { always?: boolean } = {},
 ): { changed: UploadItem[]; unchanged: UploadItem[] } {
+  if (always) return { changed: [...items], unchanged: [] };
   const changed: UploadItem[] = [];
   const unchanged: UploadItem[] = [];
   for (const item of items) {
@@ -44,6 +49,9 @@ export function splitUnchanged(
   }
   return { changed, unchanged };
 }
+
+/** 「모두 이미 올라가 있습니다」 아래에 — 무엇으로 봤는지, 옛 파일이면 어떻게 하는지. */
+export const SAME_SIZE_HINT = '크기와 고친 때로만 봤습니다. 내용이 다른 옛 파일이면 그래도 올리세요.';
 
 /** 저장소의 지금 내용(경로 → 해시) — 올리기로 할 때 본 것으로 남겨, 그 사이 바뀐 파일을 말없이 덮지 않는다. */
 export function knownHashes(files: readonly { path: string; blobHash: string }[]): Map<string, string> {

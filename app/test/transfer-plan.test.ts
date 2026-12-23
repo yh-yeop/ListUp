@@ -87,3 +87,12 @@ describe('overwritesOf — 덮어쓰게 될 파일', () => {
     assert.equal(known.get('사진/가.jpg'), 'h1');
   });
 });
+
+describe('splitUnchanged — 「그래도 올리기」', () => {
+  it('크기가 같은 옛 사본도 모두 올린다', () => {
+    const items = [webItem('보고서.hwp', 100, UPLOADED_AT - 86_400_000)];
+    const files = remote(['보고서.hwp', 100]);
+    assert.equal(splitUnchanged(items, files).unchanged.length, 1);
+    assert.deepEqual(splitUnchanged(items, files, { always: true }), { changed: items, unchanged: [] });
+  });
+});

@@ -130,7 +130,8 @@ ${OFFLINE_HINT}` : OFFLINE_HINT,
       message: `${failures.length}개는 올리지 못했습니다.\n${shown.join('\n')}${more > 0 ? `\n외 ${more}건 더` : ''}`,
     };
   }
-  if (commit && total > 1) {
+  // 하나를 올려 목록이 바뀌었으면 말하지 않아도 보인다. 바뀐 것이 없으면(「그래도 올리기」) 하나여도 알린다.
+  if (commit && (total > 1 || commit.added + commit.updated === 0)) {
     const parts = [commit.added ? `추가 ${commit.added}` : '', commit.updated ? `수정 ${commit.updated}` : ''].filter(
       Boolean,
     );
