@@ -170,3 +170,138 @@ describe('마이그레이션 v5 (스냅샷을 바뀐 것만 기록)', () => {
     });
   });
 });
+
+describe('DB 를 열 때의 안전장치', () => {
+  const latest = Math.max(...MIGRATIONS.map((m) => m.version));
+  const copies = (dir: string) => fs.readdirSync(dir).filter((name) => /\.bak|partial/.test(name)).sort();
+  /** 사용자 한 명이 든 옛 버전 DB. */
+  const oldDb = (dbPath: string, version = latest - 1) => {
+    const db = createDbAt(dbPath, version, { foreignKeys: true });
+    db.pragma('journal_mode = WAL');
+    db.prepare(`INSERT INTO users (id, email, password_hash, display_name, created_at) VALUES ('u1', 'a@a.a', 'x', '옛사람', 0)`).run();
+    return db;
+  };
+  const userVersion = (dbPath: string) => {
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      return db.pragma('user_version', { simple: true });
+    } finally {
+      db.close();
+    }
+  };
+
+  it('더 새로운 서버가 만든 DB 는 열지 않고 아무것도 바꾸지 않는다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      openDb(dbPath).close();
+      const raw = new Database(dbPath);
+      raw.pragma(`user_version = ${latest + 1}`);
+      raw.pragma('journal_mode = DELETE');
+      raw.close();
+      const before = fs.readFileSync(dbPath);
+
+      assert.throws(() => openDb(dbPath), /더 새로운 버전의 ListUp/);
+      assert.equal(fs.readFileSync(dbPath).equals(before), true);
+      assert.deepEqual(fs.readdirSync(dir), ['test.db']);
+    });
+  });
+
+  it('스키마를 올리기 전에 사본을 남긴다 — 최근 변경(WAL)까지, 가장 최근 것 하나만', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      const old = oldDb(dbPath);
+      fs.writeFileSync(`${dbPath}.before-v3.bak`, '예전 사본');
+      fs.writeFileSync(path.join(dir, 'other.db.before-v3.bak'), '남의 사본');
+      // 닫지 않아 바뀐 내용이 -wal 에만 있는 채로 연다.
+      const db = openDb(dbPath);
+      try {
+        assert.equal(db.pragma('user_version', { simple: true }), latest);
+        assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
+      } finally {
+        db.close();
+        old.close();
+      }
+      assert.deepEqual(copies(dir), ['other.db.before-v3.bak', `test.db.before-v${latest}.bak`]);
+
+      const copy = new Database(`${dbPath}.before-v${latest}.bak`, { readonly: true });
+      try {
+        assert.equal(copy.pragma('user_version', { simple: true }), latest - 1);
+        assert.deepEqual(copy.prepare(`SELECT display_name FROM users`).all(), [{ display_name: '옛사람' }]);
+      } finally {
+        copy.close();
+      }
+    });
+  });
+
+  it('새 DB 나 이미 최신인 DB 에는 사본을 만들지 않는다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      openDb(dbPath).close();
+      openDb(dbPath).close();
+      assert.deepEqual(copies(dir), []);
+    });
+  });
+
+  it('공간이 없어 사본을 못 만들면 올리지 않고 멈춘다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      oldDb(dbPath).close();
+      const copyTo = (_db: unknown, dest: string) => {
+        fs.writeFileSync(dest, '쓰다 만 것');
+        throw Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' });
+      };
+      assert.throws(() => openDb(dbPath, { copyTo }), /디스크 공간이 부족합니다.*그대로입니다/);
+      assert.equal(userVersion(dbPath), latest - 1);
+      assert.deepEqual(copies(dir), []);
+    });
+  });
+
+  it('표를 다시 만드는 마이그레이션이 자식 행을 지우지 않는다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      const first = {
+        version: 1,
+        up: `CREATE TABLE parent (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE child (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES parent(id) ON DELETE CASCADE);`,
+      };
+      const setup = openDb(dbPath, { migrations: [first] });
+      setup.exec(`INSERT INTO parent VALUES ('p', '이름'); INSERT INTO child VALUES ('c', 'p');`);
+      setup.close();
+
+      const rebuild = {
+        version: 2,
+        up: `CREATE TABLE parent_new (id TEXT PRIMARY KEY, name TEXT);
+             INSERT INTO parent_new SELECT * FROM parent;
+             DROP TABLE parent;
+             ALTER TABLE parent_new RENAME TO parent;`,
+      };
+      const db = openDb(dbPath, { migrations: [first, rebuild] });
+      try {
+        assert.deepEqual(db.prepare(`SELECT id FROM child`).all(), [{ id: 'c' }]);
+        assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
+      } finally {
+        db.close();
+      }
+
+      // 참조를 어긋나게 하는 마이그레이션은 커밋하지 않는다.
+      const breaking = { version: 3, up: `DELETE FROM parent;` };
+      assert.throws(() => openDb(dbPath, { migrations: [first, rebuild, breaking] }), /어긋난 참조.*child → parent/);
+      assert.equal(userVersion(dbPath), 2);
+      const after = openDb(dbPath, { migrations: [first, rebuild] });
+      assert.equal(after.prepare(`SELECT COUNT(*) AS n FROM parent`).pluck().get(), 1);
+      after.close();
+    });
+  });
+
+  it('전부터 어긋나 있던 행 때문에 서버가 안 켜지지는 않는다', () => {
+    withTempDir((dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      const old = oldDb(dbPath);
+      old.pragma('foreign_keys = OFF');
+      old.prepare(`INSERT INTO repo_members (repo_id, user_id, role, joined_at) VALUES ('없는저장소', 'u1', 'viewer', 0)`).run();
+      old.close();
+      openDb(dbPath).close();
+      assert.equal(userVersion(dbPath), latest);
+    });
+  });
+});

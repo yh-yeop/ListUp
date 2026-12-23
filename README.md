@@ -247,6 +247,10 @@ npm run server        # http://localhost:4000
 npm run backup -- ./backups     # ./backups/listup-<날짜시각>.db 생성
 ```
 
+서버를 업데이트하고 처음 켤 때 DB 모양이 바뀌면, 바꾸기 전 사본을 옆에 하나 남깁니다(`listup.db.before-v<N>.bak`).
+옛 버전으로 돌아가려면 서버를 끄고 `listup.db-wal`·`listup.db-shm` 을 지운 뒤 이 파일을 `listup.db` 로 바꿔 놓으세요.
+새 버전이 쓰던 DB 를 옛 서버로 열면 데이터가 상하지 않게 켜지지 않습니다.
+
 ### PC 폴더를 통째로 올리기
 
 한 번 올리는 것은 앱의 **폴더 올리기**(웹·안드로이드)로 됩니다. 같은 폴더를 계속 맞춰 나갈 거라면
