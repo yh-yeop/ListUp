@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { app } from 'electron';
-import type { HostTunnelMode } from '@listup/shared';
+import type { HostTunnelMode, SignupPolicy } from '@listup/shared';
 import { atomicWrite, quarantine, readJsonObject } from './atomic-write.ts';
 
 /** PC 앱 설정. 앱 데이터 폴더의 settings.json 에 둔다. */
@@ -15,6 +15,8 @@ export interface Settings {
   trayNoticeShown: boolean;
   /** 서버 이름(LISTUP_SERVER_NAME 으로 넘긴다). null 이면 정하지 않음. */
   serverName: string | null;
+  /** 누가 가입할 수 있는지(LISTUP_SIGNUP 으로 넘긴다). */
+  signup: SignupPolicy;
   /** 업데이트를 설치하려고 끌 때 서버가 켜져 있었다 — 다시 켜지면 서버도 켠다. */
   resumeServerAfterUpdate: boolean;
 }
@@ -27,6 +29,7 @@ const DEFAULTS: Settings = {
   dataDir: null,
   trayNoticeShown: false,
   serverName: null,
+  signup: 'open',
   resumeServerAfterUpdate: false,
 };
 
@@ -76,6 +79,7 @@ export function readSettings(options: { retry?: boolean } = {}): Settings {
     dataDir: typeof raw.dataDir === 'string' && raw.dataDir ? raw.dataDir : null,
     trayNoticeShown: raw.trayNoticeShown === true,
     serverName: cleanServerName(raw.serverName),
+    signup: raw.signup === 'invite' ? 'invite' : 'open',
     resumeServerAfterUpdate: raw.resumeServerAfterUpdate === true,
   };
   return cached;

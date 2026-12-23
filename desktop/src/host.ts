@@ -148,6 +148,7 @@ export class Host extends EventEmitter {
       autoStart: settings.autoStart,
       openAtLogin: settings.openAtLogin,
       serverName: settings.serverName,
+      signup: settings.signup,
       settingsNotice: settingsNotice(),
     };
   }
@@ -268,6 +269,7 @@ export class Host extends EventEmitter {
         LISTUP_AUTH_SECRET: ensureAuthSecret(dataDir).secret,
         LISTUP_PORT: String(settings.port),
         LISTUP_WEB_DIR: this.paths.serverWeb,
+        LISTUP_SIGNUP: settings.signup,
         LISTUP_LOG_LEVEL: process.env.LISTUP_LOG_LEVEL ?? 'info',
         ...(settings.serverName ? { LISTUP_SERVER_NAME: settings.serverName } : {}),
       },

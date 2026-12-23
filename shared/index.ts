@@ -762,7 +762,9 @@ export interface HostStatus {
   openAtLogin: boolean;
   /** 서버 이름(LISTUP_SERVER_NAME). 들어오는 사람의 서버 목록에 이 이름으로 보인다. 없으면 null. */
   serverName: string | null;
-  /** PC 앱 설정 파일이 손상돼 기본값으로 시작했다는 안내(이번 실행 동안). 없으면 null. */
+  /** 누가 가입할 수 있는지(LISTUP_SIGNUP). 1.12 까지의 PC 앱에는 없다. */
+  signup?: SignupPolicy;
+  /** PC 앱 설정 파일이 손상돼 기본값으로 시작했거나 지금 읽지 못한다는 안내. 없으면 null. */
   settingsNotice: string | null;
 }
 
@@ -773,6 +775,8 @@ export interface HostSettingsPatch {
   openAtLogin?: boolean;
   /** 빈 문자열이나 null 이면 이름을 지운다. 서버를 다시 켜면 적용된다. */
   serverName?: string | null;
+  /** 서버를 다시 켜면 적용된다. */
+  signup?: SignupPolicy;
 }
 
 /** 공개 방식에 필요한 프로그램이 준비됐는지. */

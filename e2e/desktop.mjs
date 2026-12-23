@@ -341,6 +341,15 @@ try {
   const saved = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   t.must(saved.serverName === '새 이름', '이름 저장 → 앞뒤 공백을 떼고 설정에 남는다');
 
+  // 7-2. 가입 정책 — 켜면 설정에 남는다(서버를 다시 켜면 적용). 뒤 흐름에 영향이 없게 되돌린다.
+  const inviteOnly = page.getByRole('switch', { name: '초대받은 사람만 가입' }).filter({ visible: true });
+  t.must((await inviteOnly.getAttribute('aria-checked')) === 'false', '가입 정책은 처음에 누구나');
+  await inviteOnly.click();
+  await inviteOnly.and(page.locator('[aria-checked="true"]')).waitFor();
+  t.must(JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).signup === 'invite', '초대받은 사람만 가입 → 설정에 남는다');
+  await inviteOnly.click();
+  await inviteOnly.and(page.locator('[aria-checked="false"]')).waitFor();
+
   // 8. 로그가 보이고, 파일(logs/server.log)에도 남는다 — 다운로드 토큰은 가려서
   await page.getByText('최근 로그').waitFor({ timeout: 10_000 });
   await page.getByText('/api/health', { exact: false }).first().waitFor({ timeout: 10_000 });

@@ -83,6 +83,19 @@ describe('공개 방식 바꾸기', () => {
   });
 });
 
+describe('가입 정책', () => {
+  test('처음에는 누구나, 바꾸면 다음에 켤 때 서버에 넘긴다', async () => {
+    assert.equal(host.status().signup, 'open');
+    assert.equal((await started()).env.LISTUP_SIGNUP, 'open');
+    assert.equal((await host.update({ signup: 'invite' })).signup, 'invite');
+    const stopping = host.stop();
+    children[0].emit('exit', 0);
+    await stopping;
+    assert.equal((await started()).env.LISTUP_SIGNUP, 'invite');
+    await host.update({ signup: 'open' });
+  });
+});
+
 describe('켜고 끄기', () => {
   test('켜지는 동안 끄면 오류가 아니라 꺼짐으로 끝난다', async () => {
     const starting = host.start();

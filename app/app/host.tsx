@@ -527,6 +527,14 @@ function StartupCard({ status, stopped, act, busy }: { status: HostStatus; stopp
           />
         </Row>
       </Field>
+      {status.signup ? (
+        <SwitchRow
+          label="초대받은 사람만 가입"
+          description={`켜면 초대 링크나 코드가 있어야 새 계정을 만들 수 있습니다. 이미 있는 계정은 그대로입니다.${stopped ? '' : ' 서버를 다시 켜면 적용됩니다.'}`}
+          value={status.signup === 'invite'}
+          onChange={(next) => void act('signup-policy', () => host.update({ signup: next ? 'invite' : 'open' }))}
+        />
+      ) : null}
       <SwitchRow
         label="앱을 열 때 서버도 켜기"
         description="ListUp 을 켜면 서버가 함께 켜집니다."
