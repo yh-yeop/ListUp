@@ -13,6 +13,7 @@ import { API_VERSION, type HealthResponse } from '@listup/shared';
 import { auth, createHarness, createInvite, createRepo, join, signup, uploadFile, type Harness, type Session } from '../../server/test/helpers.ts';
 import { ListUpClient, normalizeBaseUrl, type ClientOptions } from '../src/client.ts';
 import { checkServer, readConfig } from '../src/config.ts';
+import { LocalAccess } from '../src/local.ts';
 import { createMcpServer, decodeText } from '../src/tools.ts';
 
 /** 실제 서버(임시 DB)를 포트로 띄우고, MCP 클라이언트로 도구를 하나씩 부른다. */
@@ -42,13 +43,13 @@ let viewer: Session;
 let repoId: string;
 let tmp: string;
 
-async function connect(options: Partial<ClientOptions> = {}, health?: Partial<HealthResponse>) {
+async function connect(options: Partial<ClientOptions> = {}, health?: Partial<HealthResponse>, local?: LocalAccess) {
   const listup = new ListUpClient({
     baseUrl,
     credentials: { username: viewer.email, password: 'password1234' },
     ...options,
   });
-  const server = createMcpServer(listup, { ...(await listup.health()), ...health }, '0.0.0-test');
+  const server = createMcpServer(listup, { ...(await listup.health()), ...health }, '0.0.0-test', local);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'test', version: '0' });
@@ -142,6 +143,8 @@ describe('도구 목록', () => {
     for (const tool of tools) {
       assert.equal(tool.annotations?.readOnlyHint, READ_TOOLS.includes(tool.name), tool.name);
       if (EDIT_TOOLS.includes(tool.name)) assert.equal(tool.annotations?.destructiveHint, true, tool.name);
+      // 이 컴퓨터의 파일을 올려 다른 사람이 보게 하는 도구.
+      assert.equal(tool.annotations?.openWorldHint, ['propose_changes', 'commit_changes'].includes(tool.name), tool.name);
     }
     // zod 인스턴스가 SDK 와 다르면 검증은 되는데 이것들이 빠진다(mcp/package.json 의 zod 를 루트와 맞출 것).
     const listFiles = tools.find((t) => t.name === 'list_files')!;
@@ -303,6 +306,17 @@ describe('열람자 계정으로', () => {
     assert.deepEqual(fs.readdirSync(path.join(tmp, 'down')), ['회의록.md']);
   });
 
+  test('빈 파일도 읽는다', async () => {
+    const empty = await createRepo(h.app, owner, '빈 파일');
+    for (const name of ['빈.txt', '빈.png']) assert.equal((await uploadFile(h.app, owner, empty, name, '')).statusCode, 201);
+    const client = await connect({ credentials: { username: owner.email, password: 'password1234' } });
+    const result = await call(client, 'read_file', { repoId: empty, path: '빈.txt' });
+    assert.ok(!result.isError, text(result));
+    assert.deepEqual(JSON.parse(text(result)), { path: '빈.txt', mimeType: 'text/plain', size: 0, returnedBytes: 0, truncated: false });
+    assert.equal(text(result, 1), '');
+    assert.ok(!(await call(client, 'read_file', { repoId: empty, path: '빈.png' })).isError);
+  });
+
   // 아래 셋은 저장소를 따로 만들어 쓴다 — 파일을 더하고 지우므로 위 사례들의 파일 수·이력 수를 건드리지 않게.
   describe('휴지통·이름 찾기·폴더 내려받기', () => {
     let extra: string;
@@ -412,6 +426,25 @@ describe('열람자 계정으로', () => {
       assert.equal(fs.existsSync(missing), false);
       assert.deepEqual(fs.readdirSync(path.join(tmp, 'zip')), ['여행.zip']);
     });
+  });
+});
+
+describe('이 컴퓨터의 파일 범위', () => {
+  test('localPath 를 받는 네 도구가 모두 정한 폴더 안에서만 일한다', async () => {
+    const root = path.join(tmp, '허용');
+    fs.mkdirSync(root);
+    const outside = path.join(tmp, '밖.txt');
+    fs.writeFileSync(outside, '비밀');
+    const client = await connect({}, undefined, new LocalAccess({ roots: [root] }));
+    const change = { path: 'a.txt', localPath: outside };
+    await fails(client, 'propose_changes', { repoId, title: 'x', changes: [change] }, /LISTUP_MCP_ROOTS/);
+    await fails(client, 'commit_changes', { repoId, changes: [change] }, /LISTUP_MCP_ROOTS/);
+    await fails(client, 'download_file', { repoId, path: 'data.bin', localPath: path.join(tmp, '새것.bin') }, /LISTUP_MCP_ROOTS/);
+    await fails(client, 'download_folder', { repoId, localPath: path.join(tmp, '새것.zip') }, /LISTUP_MCP_ROOTS/);
+    assert.ok(!fs.readdirSync(tmp).some((name) => name.startsWith('새것')));
+    const saved = path.join(root, '하위', 'data.bin');
+    assert.equal((await ok(client, 'download_file', { repoId, path: 'data.bin', localPath: saved })).saved, saved);
+    assert.equal(fs.statSync(saved).size, 5);
   });
 });
 

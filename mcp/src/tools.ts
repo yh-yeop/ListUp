@@ -6,7 +6,7 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/
 import { z } from 'zod/v4';
 import { normalizePath, type HealthResponse, type ProposalDetail } from '@listup/shared';
 import { ListUpError, type FileSource, type ListUpClient } from './client.ts';
-import { requireAbsolute, saveResponse } from './local.ts';
+import { LocalAccess, saveResponse } from './local.ts';
 
 /**
  * MCP 도구 — 열람자도 쓸 수 있는 읽기(휴지통·이름 찾기·폴더 zip 포함)·제안·의견과, 편집자 이상이 쓰는 직접 편집
@@ -41,6 +41,11 @@ const MAX_COMMENT_LENGTH = 2000;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 const READ: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
+/**
+ * 이 컴퓨터의 파일을 읽어 올리는 도구 — 올린 내용은 저장소의 다른 사람들도 본다. 클라이언트가 그것을 알고 확인을 물을 수
+ * 있게 openWorldHint 를 단다.
+ */
+const SENDS_LOCAL_FILES: ToolAnnotations = { openWorldHint: true };
 /** 있던 것을 바꾸거나 없애는 도구 — 클라이언트가 부르기 전에 확인을 묻게 destructiveHint 를 단다. */
 const DESTRUCTIVE: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 /** 저장소를 직접 바꾸는 도구가 403 을 받았을 때 덧붙이는 말. */
@@ -62,7 +67,12 @@ const timeCursor = {
   beforeId: z.string().optional().describe('다음 페이지: 앞 응답 next.beforeId'),
 };
 
-export function createMcpServer(client: ListUpClient, health: HealthResponse, version: string): McpServer {
+export function createMcpServer(
+  client: ListUpClient,
+  health: HealthResponse,
+  version: string,
+  local: LocalAccess = new LocalAccess(),
+): McpServer {
   const server = new McpServer(
     { name: 'listup', version },
     {
@@ -205,7 +215,7 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
         returnedBytes: raw.bytes.length,
         truncated: raw.truncated,
       };
-      if (IMAGE_TYPES.has(raw.mimeType) && !raw.truncated) {
+      if (IMAGE_TYPES.has(raw.mimeType) && !raw.truncated && raw.bytes.length > 0) {
         return {
           content: [
             { type: 'text', text: JSON.stringify(meta) },
@@ -338,10 +348,10 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     run(async (args) => {
-      const target = requireAbsolute(args.localPath);
+      const target = await local.resolve(args.localPath, 'write');
       const res = await client.openRaw(fileSource(args));
       const size = await saveResponse(res, target, args.overwrite ?? false);
-      return json({ saved: target, size });
+      return json({ saved: path.resolve(args.localPath), size });
     }),
   );
 
@@ -363,10 +373,10 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     run(async (args) => {
-      const target = requireAbsolute(args.localPath);
+      const target = await local.resolve(args.localPath, 'write');
       const res = await client.openArchive(args.repoId, { path: args.path, snapshotId: args.snapshotId });
       const size = await saveResponse(res, target, args.overwrite ?? false);
-      return json({ saved: target, size });
+      return json({ saved: path.resolve(args.localPath), size });
     }),
   );
 
@@ -395,10 +405,10 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
           .max(MAX_PROPOSAL_CHANGES)
           .describe(`바꿀 파일들 (최대 ${MAX_PROPOSAL_CHANGES}개)`),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, ...SENDS_LOCAL_FILES },
     },
     run(async (args) => {
-      const changes = await resolveChanges(client, args.repoId, args.changes);
+      const changes = await resolveChanges(client, local, args.repoId, args.changes);
       const proposal = await client.createProposal(args.repoId, {
         title: args.title,
         description: args.description,
@@ -496,7 +506,7 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
           .max(MAX_COMMIT_CHANGES)
           .describe(`바꿀 파일들 (최대 ${MAX_COMMIT_CHANGES}개)`),
       },
-      annotations: DESTRUCTIVE,
+      annotations: { ...DESTRUCTIVE, ...SENDS_LOCAL_FILES },
     },
     run(async (args) => {
       if (health.apiLevel < COMMIT_EXPECT_API_LEVEL && args.changes.some((c) => c.expectBlobHash !== undefined)) {
@@ -504,7 +514,7 @@ export function createMcpServer(client: ListUpClient, health: HealthResponse, ve
           `이 서버(기능 수준 ${health.apiLevel})는 expectBlobHash 를 확인하지 않습니다(1.11.0 이상). 지금 내용을 다시 확인한 뒤 빼고 부르세요.`,
         );
       }
-      const resolved = await resolveChanges(client, args.repoId, args.changes);
+      const resolved = await resolveChanges(client, local, args.repoId, args.changes);
       const changes = resolved.map((change, i) => ({ ...change, expect: args.changes[i].expectBlobHash }));
       return json(await client.commitFiles(args.repoId, { message: args.message, changes }));
     }, PROPOSE_INSTEAD),
@@ -580,26 +590,32 @@ interface ChangeArg {
 }
 
 /** 도구 인자의 변경들을 서버가 받는 `{path, blobHash}` 로 — 글과 이 컴퓨터 파일은 먼저 올린다. 순서는 그대로. */
-async function resolveChanges(client: ListUpClient, repoId: string, args: ChangeArg[]): Promise<{ path: string; blobHash: string | null }[]> {
+async function resolveChanges(
+  client: ListUpClient,
+  local: LocalAccess,
+  repoId: string,
+  args: ChangeArg[],
+): Promise<{ path: string; blobHash: string | null }[]> {
   // 올리기 전에 전부 검사한다 — 몇 개 올린 뒤 잘못된 항목에서 멈추면 하루 업로드 한도만 쓴다.
-  const plans = args.map((change, i) => {
+  const plans: { change: ChangeArg; kind: 'content' | 'localPath' | 'blobHash' | 'delete'; source: string | null }[] = [];
+  for (const [i, change] of args.entries()) {
     const given = (['content', 'localPath', 'blobHash', 'delete'] as const).filter((key) =>
       key === 'delete' ? change.delete === true : change[key] !== undefined,
     );
     if (given.length !== 1) {
       throw new Error(`changes[${i}] (${change.path}): content·localPath·blobHash·delete 중 하나만 주세요.`);
     }
-    if (change.localPath !== undefined) requireAbsolute(change.localPath);
-    return { change, kind: given[0] };
-  });
+    const source = change.localPath === undefined ? null : await local.resolve(change.localPath, 'read');
+    plans.push({ change, kind: given[0], source });
+  }
   const changes: { path: string; blobHash: string | null }[] = [];
-  for (const { change, kind } of plans) {
+  for (const { change, kind, source } of plans) {
     const name = path.posix.basename(change.path.replace(/\\/g, '/'));
     let blobHash: string | null;
     if (kind === 'delete') blobHash = null;
     else if (kind === 'blobHash') blobHash = change.blobHash!;
     else if (kind === 'content') blobHash = (await client.uploadBytes(repoId, name, Buffer.from(change.content!, 'utf8'))).hash;
-    else blobHash = (await client.uploadFile(repoId, name, requireAbsolute(change.localPath!))).hash;
+    else blobHash = (await client.uploadFile(repoId, name, source!)).hash;
     changes.push({ path: change.path, blobHash });
   }
   return changes;

@@ -428,7 +428,8 @@ Tailscale 을 쓴다면 `tailscale up` 으로 로그인만 해두고
 | `close_proposal` | (작성자·편집자) 제안 닫기. 이유는 의견으로 남습니다(서버 1.8.0+) |
 
 읽기 도구에는 `readOnlyHint` 가 붙어 있어 클라이언트가 확인 없이 부를 수 있습니다. 저장소를 바로 바꾸거나 제안을 처리하는
-다섯 도구에는 `destructiveHint` 가 붙어 있으니, 클라이언트에서 이 도구들까지 "항상 허용"으로 두지 않기를 권합니다. 제안 다시
+다섯 도구에는 `destructiveHint` 가, 이 PC 의 파일을 읽어 올릴 수 있는 `propose_changes`·`commit_changes` 에는 `openWorldHint` 가
+붙어 있으니, 클라이언트에서 이 도구들까지 "항상 허용"으로 두지 않기를 권합니다. 제안 다시
 열기·고치기, 멤버·초대 관리 도구는 아직 없습니다([TODO.md](TODO.md) *MCP 2차*). 저장소 삭제는 되돌릴 수 없어 넣지 않았습니다.
 
 설정은 MCP 서버 프로세스의 환경변수로 받습니다(위 서버 환경변수 표와는 별개입니다).
@@ -437,6 +438,10 @@ Tailscale 을 쓴다면 `tailscale up` 으로 로그인만 해두고
 - `LISTUP_TOKEN` — 로그인 토큰. 또는
 - `LISTUP_USERNAME` · `LISTUP_PASSWORD` — 아이디·비밀번호 (`npm run sync` 처럼 `LISTUP_EMAIL` 도 아이디로 받음).
   토큰과 함께 주면 토큰이 만료됐을 때 다시 로그인합니다
+- `LISTUP_MCP_ROOTS` — (선택) 도구가 이 PC 에서 읽고 쓸 수 있는 폴더(절대 경로). 여럿이면 PATH 처럼 Windows 는 `;`,
+  그 밖은 `:` 로 나눕니다. **AI 에게 맡길 폴더만 적어 두기를 권합니다.** 적지 않으면 홈 폴더 바로 아래의 숨김 폴더·파일(`.ssh`
+  같은 것, Windows 의 `AppData`, macOS 의 `Library`)과 ListUp 서버의 데이터 폴더, 네트워크 경로만 빼고 다룹니다.
+  임시 폴더는 됩니다. 폴더 안의 링크가 밖을 가리키면 밖으로 봅니다
 
 켤 때 `/api/health` 로 `apiVersion` 이 같은지, 기능 수준이 2 이상인지 보고 로그인까지 확인한 뒤 붙습니다.
 안 되면 이유를 stderr 에 남기고 끝납니다. 토큰·비밀번호는 로그에 찍지 않습니다.

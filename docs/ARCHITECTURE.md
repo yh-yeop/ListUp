@@ -434,16 +434,20 @@ desktop/src/
 mcp/
 ├─ bin/listup-mcp.mjs  진입점 — tsx 를 tsx/esm/api 로 직접 등록하고 src/main.ts 를 부른다 (npm run 을 거치지 않게)
 ├─ src/main.ts         env 읽기 → /api/health 로 apiVersion·apiLevel 확인 → 로그인 확인 → stdio 연결. 사람에게 남기는 말은 stderr
-├─ src/config.ts       LISTUP_URL · LISTUP_TOKEN 또는 LISTUP_USERNAME/LISTUP_PASSWORD, 붙을 수 있는 서버인지(checkServer)
+├─ src/config.ts       LISTUP_URL · LISTUP_TOKEN 또는 LISTUP_USERNAME/LISTUP_PASSWORD · LISTUP_MCP_ROOTS, 붙을 수 있는 서버인지(checkServer)
 ├─ src/client.ts       HTTP 클라이언트 — 토큰을 붙이고 401 이면 비밀번호로 한 번 다시 로그인, 나눠 올리기(/uploads)
 ├─ src/tools.ts        도구 등록 — 읽기(readOnlyHint)·내려받기·변경 제안·의견·직접 편집·제안 처리(destructiveHint). 서버 오류 문장을 도구 오류로 그대로
-├─ src/local.ts        이 PC 의 파일 — 절대 경로만, overwrite 없이는 덮지 않음, 임시 파일에 받아 이름 바꾸기
+├─ src/local.ts        이 PC 의 파일 — 다룰 수 있는 경로 판정(LocalAccess), overwrite 없이는 덮지 않음, 임시 파일에 받아 이름 바꾸기
+├─ test/local.test.ts  경로 판정·저장
 └─ test/mcp.test.ts    createHarness 서버를 포트로 열고 InMemoryTransport 로 도구를 하나씩, bin 은 stdio 로
 ```
 
 - **권한은 계정의 역할로** — MCP 서버는 역할을 미리 막지 않습니다. AI 전용 계정을 열람자로 초대하면 읽기·제안·의견만
   되고, 그 밖의 것은 서버가 403/404 로 거절합니다(보안 검증에서 서버 쪽 판정 확인, TODO 완료 절 *v1.8.0*).
   편집(커밋·이동·삭제)과 반영은 편집자, 닫기는 작성자나 편집자가 할 수 있고, 관리 도구는 아직 없습니다.
+- **이 PC 의 파일은 한 곳에서 가린다** — `localPath` 를 받는 도구(변경 제안·커밋·내려받기 둘)는 모두 `LocalAccess.resolve` 를
+  거칩니다. 어느 경로를 쓸지는 AI 가 정하는데 AI 는 저장소에 든 남의 글도 읽으므로, 링크를 푼 경로가 `LISTUP_MCP_ROOTS`
+  안인지(없으면 홈의 숨김 폴더·앱 데이터·ListUp 데이터 폴더·네트워크 경로가 아닌지) 보고, 푼 경로로 엽니다.
 - **zod 는 SDK 와 같은 인스턴스** — `@modelcontextprotocol/sdk` 는 루트에 깔린 zod 로 스키마를 JSON Schema 로 바꿉니다.
   `mcp` 가 다른 버전의 zod 를 따로 가지면 인자 검증은 되지만 설명·최소/최대 같은 제약이 `tools/list` 에서 빠져, AI 가
   인자 설명을 못 봅니다. 그래서 `mcp/package.json` 의 zod 는 루트 버전에 맞추고(`zod/v4` 로 가져온다), 테스트가 설명이

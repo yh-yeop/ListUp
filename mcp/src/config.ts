@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { API_VERSION, type HealthResponse } from '@listup/shared';
 import type { ClientOptions } from './client.ts';
 
@@ -21,6 +22,18 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ClientOptions 
     throw new Error('LISTUP_TOKEN 이나 LISTUP_USERNAME·LISTUP_PASSWORD 를 주세요. AI 전용 계정을 열람자로 초대해 쓰기를 권합니다.');
   }
   return { baseUrl, token, credentials: username && password ? { username, password } : null };
+}
+
+/**
+ * `LISTUP_MCP_ROOTS` — 도구가 이 컴퓨터에서 읽고 쓸 수 있는 폴더들. PATH 처럼 나눈다(Windows 는 `;`, 그 밖은 `:`).
+ * 없으면 null — 그때의 범위는 local.ts 가 정한다.
+ */
+export function readLocalRoots(env: NodeJS.ProcessEnv = process.env): string[] | null {
+  const roots = (env.LISTUP_MCP_ROOTS ?? '').split(path.delimiter).map((root) => root.trim()).filter(Boolean);
+  for (const root of roots) {
+    if (!path.isAbsolute(root)) throw new Error(`LISTUP_MCP_ROOTS 에는 절대 경로를 적어 주세요: ${root}`);
+  }
+  return roots.length > 0 ? roots : null;
 }
 
 /** 이 MCP 서버가 쓰는 기능(나눠 올리기)이 있는 가장 낮은 서버 수준. */

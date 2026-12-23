@@ -91,7 +91,7 @@ export class ListUpClient {
   private async send(
     method: string,
     path: string,
-    init: { json?: unknown; body?: Uint8Array; headers?: Record<string, string>; auth?: boolean } = {},
+    init: { json?: unknown; body?: Uint8Array; headers?: Record<string, string>; auth?: boolean; accept?: number[] } = {},
   ): Promise<Response> {
     const auth = init.auth ?? true;
     if (auth && this.token === null) await this.login();
@@ -114,7 +114,7 @@ export class ListUpClient {
       await this.login();
       res = await attempt();
     }
-    if (!res.ok) throw await toError(res);
+    if (!res.ok && !init.accept?.includes(res.status)) throw await toError(res);
     return res;
   }
 
@@ -199,8 +199,14 @@ export class ListUpClient {
 
   /** 파일 앞부분을 최대 `maxBytes` 만큼 받는다 (Range 로 — 큰 파일을 통째로 받지 않게). */
   async readRaw(source: FileSource, maxBytes: number): Promise<RawFile> {
-    const res = await this.send('GET', this.rawPath(source), { headers: { range: `bytes=0-${maxBytes - 1}` } });
+    const res = await this.send('GET', this.rawPath(source), { headers: { range: `bytes=0-${maxBytes - 1}` }, accept: [416] });
     const mimeType = (res.headers.get('content-type') ?? 'application/octet-stream').split(';')[0].trim();
+    if (res.status === 416) {
+      // 빈 파일에는 줄 구간이 없어 서버가 416 으로 답한다. 크기가 0 이 아니면 정말 잘못된 것이다.
+      if (res.headers.get('content-range') !== 'bytes */0') throw await toError(res);
+      await res.body?.cancel();
+      return { bytes: new Uint8Array(), totalSize: 0, mimeType, truncated: false };
+    }
     let totalSize: number | null = null;
     const range = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '');
     if (range) totalSize = Number(range[1]);
